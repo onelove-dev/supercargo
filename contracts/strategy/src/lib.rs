@@ -1,0 +1,510 @@
+//! One Supercargo strategy.
+//!
+//! Members pool one asset. The operator, usually an AI agent, decides how it is
+//! spread across Blend pools, inside a mandate fixed at creation. The operator
+//! can move money between approved venues and nowhere else. Members can leave at
+//! any time.
+#![no_std]
+
+mod book;
+mod error;
+mod event;
+mod rules;
+mod storage;
+#[cfg(test)]
+mod test;
+
+use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Env, Vec};
+use supercargo_interfaces::{
+    blend::RATE_SCALE,
+    strategy::{Checkpoint, LogEntry, Mandate, Member, Memo, Payout, Plan, Snapshot, Terms},
+};
+
+use book::{bps, mul_div, Book, Price};
+pub use error::Error;
+use storage::State;
+
+/// Most value a rebalance may lose to rounding, in basis points.
+const MAX_REBALANCE_LOSS_BPS: u32 = 10;
+/// Extra collateral a leaving member leaves behind to cover their part of a
+/// carry that lost money, in basis points.
+const SHORTFALL_MARGIN_BPS: u32 = 500;
+/// The same for the last member. Nobody else's collateral is left to keep the
+/// remaining debt healthy, and Blend asks for up to about 25% more than the debt.
+const LAST_SHORTFALL_MARGIN_BPS: u32 = 3_000;
+/// How far the debt may drift over its limit before anyone can reduce it.
+const LTV_TOLERANCE_BPS: u32 = 300;
+/// Share price history: at most one point per interval, and this many points.
+const CHECKPOINT_INTERVAL: u64 = 600;
+const MAX_CHECKPOINTS: u32 = 120;
+
+#[contract]
+pub struct Strategy;
+
+#[contractimpl]
+impl Strategy {
+    pub fn __constructor(
+        e: Env,
+        terms: Terms,
+        mandate: Mandate,
+        plan: Plan,
+        memo: Memo,
+    ) -> Result<(), Error> {
+        rules::check_mandate(&mandate)?;
+        rules::check_plan(&mandate, &plan)?;
+        rules::check_memo(&memo)?;
+        if let Some(quote) = &mandate.quote {
+            let decimals = |t: &Address| TokenClient::new(&e, t).decimals();
+            if decimals(quote) != decimals(&mandate.asset) {
+                return Err(Error::BadMandate);
+            }
+        }
+        let now = e.ledger().timestamp();
+        storage::set_terms(&e, &terms);
+        storage::set_mandate(&e, &mandate);
+        storage::set_log(&e, 0, &rules::log_entry(&e, plan.clone(), memo));
+        storage::set_state(
+            &e,
+            &State {
+                plan,
+                open: true,
+                created_at: now,
+                last_rebalance: now,
+                decisions: 1,
+                members: 0,
+                total_shares: 0,
+                bond: 0,
+            },
+        );
+        storage::extend_instance(&e);
+        Ok(())
+    }
+
+    /// Deposit `amount` and put it to work at once. Returns the shares issued.
+    pub fn join(e: Env, from: Address, amount: i128, min_shares: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::extend_instance(&e);
+        let m = storage::mandate(&e);
+        let mut state = storage::state(&e);
+        if !state.open {
+            return Err(Error::Closed);
+        }
+        if amount < m.min_deposit {
+            return Err(Error::BelowMinimum);
+        }
+
+        let before = Book::load(&e, &m, &state.plan);
+        let shares = if state.total_shares == 0 {
+            amount
+        } else {
+            let nav = before.nav(&e, &m, &state.plan)?;
+            if nav <= 0 {
+                return Err(Error::NoValue);
+            }
+            mul_div(amount, state.total_shares, nav)
+        };
+        if shares <= 0 || shares < min_shares {
+            return Err(Error::Slippage);
+        }
+
+        let me = e.current_contract_address();
+        TokenClient::new(&e, &m.asset).transfer(&from, &me, &amount);
+        for (i, weight) in state.plan.weights.iter().enumerate() {
+            book::supply_base(&e, &m, i as u32, bps(amount, weight));
+        }
+        Self::expand_carry(&e, &m, &state.plan)?;
+
+        let mut member = storage::member(&e, &from);
+        if member.shares == 0 {
+            state.members += 1;
+        }
+        // The first deposit is the creator's bond: the registry makes it in the
+        // same transaction that deploys the strategy.
+        if state.total_shares == 0 && from == storage::terms(&e).creator {
+            state.bond = shares;
+        }
+        member.shares += shares;
+        member.basis += amount;
+        state.total_shares += shares;
+        storage::set_member(&e, &from, &member);
+        storage::set_state(&e, &state);
+        Self::record(&e, &m, &state);
+        event::Joined {
+            member: from,
+            amount,
+            shares,
+        }
+        .publish(&e);
+        Ok(shares)
+    }
+
+    /// Redeem shares for a proportional part of everything the strategy holds.
+    ///
+    /// Works while the strategy is closed, and without an oracle unless the
+    /// carry has lost money. Fees are taken from profit only. If the member
+    /// cannot receive the quote asset, it is set aside for `claim`.
+    pub fn exit(e: Env, from: Address, shares: i128, min_base: i128) -> Result<Payout, Error> {
+        from.require_auth();
+        storage::extend_instance(&e);
+        let m = storage::mandate(&e);
+        let terms = storage::terms(&e);
+        let mut state = storage::state(&e);
+        let mut member = storage::member(&e, &from);
+        if shares <= 0 || shares > member.shares {
+            return Err(Error::NotEnoughShares);
+        }
+        let left = state.total_shares - shares;
+        if left > 0 && left < rules::MIN_SHARES {
+            return Err(Error::DustLeft);
+        }
+        let bonded = state.open && from == terms.creator && left > member.shares - shares;
+        if bonded && member.shares - shares < state.bond {
+            return Err(Error::BondLocked);
+        }
+
+        let book = Book::load(&e, &m, &state.plan);
+        let gross = Self::unwind(&e, &m, &state.plan, &book, shares, state.total_shares)?;
+
+        let basis = if shares == member.shares {
+            member.basis
+        } else {
+            mul_div(member.basis, shares, member.shares)
+        };
+        member.shares -= shares;
+        member.basis -= basis;
+        if member.shares == 0 {
+            state.members -= 1;
+        }
+        state.total_shares = left;
+        storage::set_member(&e, &from, &member);
+        storage::set_state(&e, &state);
+
+        let profit = (gross.base - basis).max(0);
+        let base = gross.base - Self::take_fees(&e, &terms, &m, &m.asset, profit);
+        if base < min_base {
+            return Err(Error::Slippage);
+        }
+        let me = e.current_contract_address();
+        if base > 0 {
+            TokenClient::new(&e, &m.asset).transfer(&me, &from, &base);
+        }
+
+        let mut quote_paid = 0;
+        if let (Some(quote), true) = (&m.quote, gross.quote > 0) {
+            let profit = if gross.base >= basis { gross.quote } else { 0 };
+            quote_paid = gross.quote - Self::take_fees(&e, &terms, &m, quote, profit);
+            let sent = TokenClient::new(&e, quote).try_transfer(&me, &from, &quote_paid);
+            if !matches!(sent, Ok(Ok(()))) {
+                // For example, no trustline. Never let that block an exit.
+                storage::owe(&e, &from, quote, quote_paid);
+            }
+        }
+
+        Self::record(&e, &m, &state);
+        event::Exited {
+            member: from,
+            shares,
+            base,
+            quote: quote_paid,
+        }
+        .publish(&e);
+        Ok(Payout {
+            base,
+            quote: quote_paid,
+        })
+    }
+
+    /// Move the money to a new plan. Only the operator, only inside the
+    /// mandate, and only with a reason that is stored on chain.
+    pub fn rebalance(e: Env, plan: Plan, memo: Memo) -> Result<i128, Error> {
+        storage::terms(&e).operator.require_auth();
+        storage::extend_instance(&e);
+        let m = storage::mandate(&e);
+        let mut state = storage::state(&e);
+        rules::check_plan(&m, &plan)?;
+        rules::check_memo(&memo)?;
+        let now = e.ledger().timestamp();
+        if now < state.last_rebalance + m.cooldown {
+            return Err(Error::Cooldown);
+        }
+
+        let mut book = Book::load(&e, &m, &state.plan);
+        let nav_before = book.nav(&e, &m, &state.plan)?;
+
+        // 1. Free the collateral: close a carry that moves, shrink one that stays.
+        let same_route = match (state.plan.carry.as_ref(), plan.carry.as_ref()) {
+            (Some(a), Some(b)) => a.borrow_from == b.borrow_from && a.lend_to == b.lend_to,
+            (None, _) => true,
+            _ => false,
+        };
+        let base = book.base();
+        if !same_route {
+            book::recall(&e, &m, &state.plan, book.lent);
+            book.quote_idle += book.lent;
+            book.lent = 0;
+            book::repay(&e, &m, &state.plan, book.debt.min(book.quote_idle));
+            if book.debt > book.quote_idle {
+                return Err(Error::Underwater);
+            }
+        } else if let (Some(carry), true) = (plan.carry.as_ref(), book.debt > 0) {
+            let collateral = bps(base, plan.weights.get(carry.borrow_from).unwrap_or(0));
+            let target = book::target_debt(&Price::load(&e, &m, &plan)?, &plan, collateral);
+            book::reduce_debt(&e, &m, &state.plan, &book, target);
+        }
+
+        // 2. Withdraw everywhere first, then supply.
+        let moves = || {
+            let pairs = plan.weights.iter().zip(book.supplied.iter()).enumerate();
+            pairs.map(|(i, (weight, held))| (i as u32, bps(base, weight) - held))
+        };
+        for (venue, change) in moves() {
+            book::withdraw_base(&e, &m, venue, -change);
+        }
+        for (venue, change) in moves() {
+            let free = book::free_balance(&e, &m.asset);
+            book::supply_base(&e, &m, venue, change.min(free));
+        }
+
+        // 3. Open or grow the carry against the new collateral.
+        Self::expand_carry(&e, &m, &plan)?;
+
+        let nav = Book::load(&e, &m, &plan).nav(&e, &m, &plan)?;
+        if nav < nav_before - bps(nav_before, MAX_REBALANCE_LOSS_BPS) {
+            return Err(Error::ValueLost);
+        }
+
+        let entry = rules::log_entry(&e, plan.clone(), memo);
+        let evidence_hash = entry.evidence_hash.clone();
+        let decision = state.decisions;
+        storage::set_log(&e, decision, &entry);
+        state.plan = plan;
+        state.last_rebalance = now;
+        state.decisions += 1;
+        storage::set_state(&e, &state);
+        Self::record(&e, &m, &state);
+        event::Rebalanced {
+            decision,
+            nav,
+            evidence_hash,
+        }
+        .publish(&e);
+        Ok(nav)
+    }
+
+    /// Bring the debt back to plan once it has drifted over the mandate's
+    /// limit. Anyone may call this, so safety does not depend on the operator.
+    pub fn deleverage(e: Env) -> Result<i128, Error> {
+        storage::extend_instance(&e);
+        let m = storage::mandate(&e);
+        let state = storage::state(&e);
+        let carry = state.plan.carry.as_ref().ok_or(Error::Healthy)?;
+        let book = Book::load(&e, &m, &state.plan);
+        let price = Price::load(&e, &m, &state.plan)?;
+        if book.ltv_bps(&price, carry.borrow_from) <= m.max_ltv_bps + LTV_TOLERANCE_BPS {
+            return Err(Error::Healthy);
+        }
+        let collateral = book.supplied.get(carry.borrow_from).unwrap_or(0);
+        let target = book::target_debt(&price, &state.plan, collateral);
+        book::reduce_debt(&e, &m, &state.plan, &book, target);
+        let debt = Book::load(&e, &m, &state.plan).debt;
+        event::Deleveraged {
+            debt_before: book.debt,
+            debt_after: debt,
+        }
+        .publish(&e);
+        Ok(debt)
+    }
+
+    /// Stop new deposits for good. Members can still leave, and the creator's
+    /// bond is released.
+    pub fn close(e: Env) {
+        storage::terms(&e).creator.require_auth();
+        let mut state = storage::state(&e);
+        state.open = false;
+        storage::set_state(&e, &state);
+    }
+
+    /// Hand rebalancing to another key.
+    pub fn set_operator(e: Env, operator: Address) {
+        let mut terms = storage::terms(&e);
+        terms.creator.require_auth();
+        terms.operator = operator;
+        storage::set_terms(&e, &terms);
+    }
+
+    /// Collect fees or quote tokens set aside for `who`.
+    pub fn claim(e: Env, who: Address, token: Address) -> Result<i128, Error> {
+        who.require_auth();
+        let amount = storage::take_owed(&e, &who, &token);
+        if amount == 0 {
+            return Err(Error::NothingToClaim);
+        }
+        TokenClient::new(&e, &token).transfer(&e.current_contract_address(), &who, &amount);
+        event::Claimed {
+            to: who,
+            token,
+            amount,
+        }
+        .publish(&e);
+        Ok(amount)
+    }
+
+    pub fn snapshot(e: Env) -> Result<Snapshot, Error> {
+        let mandate = storage::mandate(&e);
+        let state = storage::state(&e);
+        let book = Book::load(&e, &mandate, &state.plan);
+        let ltv_bps = match state.plan.carry.as_ref() {
+            Some(c) if book.debt > 0 => {
+                book.ltv_bps(&Price::load(&e, &mandate, &state.plan)?, c.borrow_from)
+            }
+            _ => 0,
+        };
+        Ok(Snapshot {
+            terms: storage::terms(&e),
+            nav: book.nav(&e, &mandate, &state.plan)?,
+            mandate,
+            plan: state.plan,
+            open: state.open,
+            created_at: state.created_at,
+            last_rebalance: state.last_rebalance,
+            decisions: state.decisions,
+            members: state.members,
+            total_shares: state.total_shares,
+            idle: book.idle,
+            supplied: book.supplied,
+            debt: book.debt,
+            lent: book.lent,
+            ltv_bps,
+        })
+    }
+
+    pub fn member(e: Env, who: Address) -> Member {
+        storage::member(&e, &who)
+    }
+
+    pub fn owed(e: Env, who: Address, token: Address) -> i128 {
+        storage::owed(&e, &who, &token)
+    }
+
+    pub fn decision(e: Env, index: u32) -> Option<LogEntry> {
+        storage::log(&e, index)
+    }
+
+    pub fn history(e: Env) -> Vec<Checkpoint> {
+        storage::history(&e)
+    }
+}
+
+impl Strategy {
+    /// Grow the carry to its planned size for the collateral now in place.
+    fn expand_carry(e: &Env, m: &Mandate, plan: &Plan) -> Result<(), Error> {
+        if let Some(carry) = plan.carry.as_ref() {
+            let price = Price::load(e, m, plan)?;
+            let book = Book::load(e, m, plan);
+            let collateral = book.supplied.get(carry.borrow_from).unwrap_or(0);
+            let target = book::target_debt(&price, plan, collateral);
+            book::raise_debt(e, m, plan, book.debt, target);
+        }
+        Ok(())
+    }
+
+    /// Take `shares / total` of every position out of the venues.
+    fn unwind(
+        e: &Env,
+        m: &Mandate,
+        plan: &Plan,
+        book: &Book,
+        shares: i128,
+        total: i128,
+    ) -> Result<Payout, Error> {
+        let part = |amount: i128| mul_div(amount, shares, total);
+
+        // The carry first: repaying frees the collateral behind it.
+        let owes = book::mul_div_up(book.debt, shares, total);
+        let recalled = part(book.lent);
+        let quote = recalled + part(book.quote_idle);
+        book::recall(e, m, plan, recalled);
+        book::repay(e, m, plan, owes.min(quote));
+
+        // If the carry lost money, the member leaves collateral worth their
+        // part of the loss, so it does not fall on those who stay.
+        let mut withheld = 0;
+        if owes > quote {
+            let loss = Price::load(e, m, plan)?.to_base_up(owes - quote);
+            let margin = if shares == total {
+                LAST_SHORTFALL_MARGIN_BPS
+            } else {
+                SHORTFALL_MARGIN_BPS
+            };
+            withheld = loss + bps(loss, margin);
+        }
+
+        let mut base = part(book.idle);
+        for (i, held) in book.supplied.iter().enumerate() {
+            let mut amount = part(held);
+            if plan
+                .carry
+                .as_ref()
+                .is_some_and(|c| c.borrow_from == i as u32)
+            {
+                amount -= withheld;
+            }
+            base += book::withdraw_base(e, m, i as u32, amount);
+        }
+        Ok(Payout {
+            base,
+            quote: (quote - owes).max(0),
+        })
+    }
+
+    /// Set aside the creator's and the protocol's share of `profit`.
+    fn take_fees(e: &Env, terms: &Terms, m: &Mandate, token: &Address, profit: i128) -> i128 {
+        let mut taken = 0;
+        for (to, share) in [
+            (&terms.creator, m.creator_fee_bps),
+            (&terms.protocol, terms.protocol_fee_bps),
+        ] {
+            let amount = bps(profit, share);
+            if amount > 0 {
+                storage::owe(e, to, token, amount);
+                event::FeeAccrued {
+                    to: to.clone(),
+                    token: token.clone(),
+                    amount,
+                }
+                .publish(e);
+                taken += amount;
+            }
+        }
+        taken
+    }
+
+    /// Add the share price to the history. The contract measures it, so a
+    /// track record cannot be edited. Skipped if the strategy is empty or has
+    /// no price, so it never blocks an exit.
+    fn record(e: &Env, m: &Mandate, state: &State) {
+        if state.total_shares == 0 {
+            return;
+        }
+        let Ok(nav) = Book::load(e, m, &state.plan).nav(e, m, &state.plan) else {
+            return;
+        };
+        let now = e.ledger().timestamp();
+        let mut history = storage::history(e);
+        // Keep the first point of each interval, except the very latest.
+        if history.len() >= 2 {
+            let previous = history.get_unchecked(history.len() - 2);
+            if now < previous.timestamp + CHECKPOINT_INTERVAL {
+                history.pop_back();
+            }
+        }
+        if history.len() == MAX_CHECKPOINTS {
+            history.pop_front();
+        }
+        history.push_back(Checkpoint {
+            timestamp: now,
+            share_price: mul_div(nav, RATE_SCALE, state.total_shares),
+        });
+        storage::set_history(e, &history);
+    }
+}
