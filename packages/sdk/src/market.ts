@@ -233,6 +233,16 @@ export async function observe(source: Source = TESTNET): Promise<Market> {
   };
 }
 
+/**
+ * What one unit of the base asset is worth in dollars, counting USDC as one. It
+ * uses the reference price. The pools' own oracle is a mock on testnet, and only
+ * stands in when there is no reference.
+ */
+export function dollarPrice(market: Market): number {
+  if (market.base === USDC.address) return 1;
+  return market.rate > 0 ? 1 / market.rate : market.basePrice;
+}
+
 /** The same market for people who deposit the other asset. */
 export function flip(market: Market): Market {
   return {

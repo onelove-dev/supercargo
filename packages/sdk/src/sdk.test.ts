@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fromUnits, toUnits } from "./amount.ts";
 import { findArbitrage, roundTrip } from "./arbitrage.ts";
+import { USDC } from "./config.ts";
 import { decide, decodeEvidence, encodeEvidence, replay } from "./decision.ts";
 import { market, reserve } from "./fixtures.ts";
-import { borrowApr, flip, fromReading, marketFor, supplyApr } from "./market.ts";
+import { borrowApr, dollarPrice, flip, fromReading, marketFor, supplyApr } from "./market.ts";
 import { expectedApr, rank, withoutPosition } from "./optimise.ts";
 import { assessRisk } from "./risk.ts";
 import { patiently } from "./rpc.ts";
@@ -239,4 +240,10 @@ test("arbitrage finds the most profitable size", () => {
     findArbitrage(trading(exchange("X", 25_000, 10_000), exchange("Y", 25_050, 10_000)), 100),
     null,
   );
+});
+
+test("dollar values use the reference price, not the pools' own oracle", () => {
+  near(dollarPrice(market({ basePrice: 0.42, rate: 10 })), 0.1);
+  near(dollarPrice(market({ base: USDC.address, quote: "XLM", rate: 0.1 })), 1);
+  near(dollarPrice(market({ basePrice: 0.42, rate: 0 })), 0.42);
 });

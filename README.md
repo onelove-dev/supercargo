@@ -4,7 +4,7 @@ Build a winning strategy without writing code. Publish it, let others join, and 
 
 - **Creators** say what they want in a chat. An AI reads the live markets and drafts a strategy from four blocks: lending, exchange liquidity, arbitrage and borrowing. They change what they like, put in the first deposit and publish.
 - **Everyone else** joins with USDC or XLM. An agent runs the strategy, and explains every move in writing.
-- **The contract** keeps the agent inside the creator's rules. It compares prices from several places before it puts money on an exchange, and no function lets the agent withdraw.
+- **The contract** keeps the agent inside the creator's rules. It compares prices from several places before it puts money on an exchange, and no function lets the agent withdraw. That does not make every creator safe: see [what is not finished](#what-is-not-finished).
 - **Other agents** do all of this over MCP.
 
 On old merchant ships, the supercargo was the officer who travelled with the owners' goods and traded them under written orders, for a share of the profit. This is that job, done by an agent on Stellar.
@@ -96,7 +96,7 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 
 - The rules are set at launch: allowed pools and exchanges, most in one pool, most debt, least and most liquidity, largest price difference, shortest time between moves, and fees. No function changes them.
 - The operator can only call `rebalance` and `arbitrage`. No function lets it send money to an address.
-- A rebalance that loses more than a rounding error in value is refused. If it trades, it may also lose up to the allowed price difference on the part it trades.
+- A rebalance that loses more than a rounding error in value is refused. If it trades, it may also lose up to the allowed price difference on the part it trades. This limit is for each move. There is no limit on the total.
 - An arbitrage that does not end with a profit is refused.
 - Liquidity is valued at the reference price, so nobody can join or leave at a better price by pushing a pool.
 - The creator's first deposit stays in while the strategy is open and other members hold shares.
@@ -133,11 +133,13 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 
 ## What is not finished
 
-- **The rates are not realistic.** Blend, Aquarius, Soroswap and Reflector are the real contracts, but testnet has little activity. Pools pay far more than on mainnet, and prices drift apart. The oracle that Blend's testnet pools use is a mock, so we use it only to size loans, never to trade.
+- **The rates are not realistic.** Blend, Aquarius, Soroswap and Reflector are the real contracts, but testnet has little activity. Pools pay far more than on mainnet, and prices drift apart. The oracle that Blend's testnet pools use is a mock with a wrong XLM price. Blend sizes loans by it, so the contract uses it for loans too, and when a member leaves a loan that lost money. It is never used to trade. Dollar totals and the MCP spending limit use Reflector, and fall back to the mock only if Reflector has no price.
+- **A dishonest creator can drain a strategy that trades.** The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. In our tests with mock exchanges, members of a large strategy with the widest limits the website allows kept 25% after 96 moves (16 hours). Strategies that only lend are not exposed to this. A limit on the total loss per day and a delay on changing the operator would fix it, and are not built. Until then, join a trading strategy only if you trust its creator.
+- **Two cases can stop a member leaving in full.** If a loan has lost money and the price from Blend's oracle is missing or over an hour old, nobody can leave that strategy until it updates. If others hold less than about 0.1 of a token between them, the last large holder has to leave a similar amount behind.
 - **Income from trading fees is an estimate.** It comes from Aquarius's own statistics, because contracts do not record how much was traded. The agent writes down what it assumed, but the contract cannot check it. For Soroswap we have no figure, so we count zero.
 - **Liquidity can lose against holding.** Half of it becomes the other asset. The expected return does not include that, and the risk reasons say so.
 - **All the strategies and members so far are ours**, made while building and testing.
-- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can watch about ten and make one move per run. If it stops, members can still withdraw when the pools have funds available.
+- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it looks at six strategies per run, in turn, and makes at most one move. With more than six, each one waits longer for its turn. If it stops, members can still withdraw when the pools have funds available.
 - **The AI has made two live decisions so far**, one of them on the [previous version](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) of the contracts. We had given both strategies a weak opening plan, so there was something to improve. Both times it chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
 - **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
 - **The contract records, it does not judge.** It stores what the pools looked like, so a poor choice within the rules can be seen by anyone afterwards, but it is not refused.
@@ -164,7 +166,7 @@ stellar contract build && cargo test
 
 The contract tests include random histories for strategies that lend and borrow: people join and leave, prices move and interest accrues in any order. After each step nobody may have gained at the cost of others, and in the end everyone must be able to leave.
 
-The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`.
+The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk run deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`.
 
 ### Hosting
 

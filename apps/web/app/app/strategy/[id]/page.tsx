@@ -88,7 +88,7 @@ export default async function StrategyPage({ params }: Props) {
       `${s.creatorFeeBps / 100}% to the creator, ${s.protocolFeeBps / 100}% to Supercargo`,
     ],
     ["Created by", <Account key="c" id={s.creator} />],
-    ["Run by", <Account key="o" id={s.operator} />],
+    ["Run by, for now", <Account key="o" id={s.operator} />],
     [
       "Contract",
       <a
