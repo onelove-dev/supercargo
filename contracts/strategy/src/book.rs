@@ -97,9 +97,16 @@ impl Book {
     /// Total value in the base asset. The oracle prices only the spread, so a
     /// bad price cannot move the value of members' principal.
     pub fn nav(&self, e: &Env, m: &Mandate, plan: &Plan) -> Result<i128, Error> {
-        match self.spread() {
-            0 => Ok(self.base()),
-            spread => Ok(self.base() + Price::load(e, m, plan)?.to_base(spread)),
+        let spread = self.spread();
+        if spread == 0 && plan.carry.as_ref().is_none() {
+            return Ok(self.base());
+        }
+        // With a carry, always ask for the price: see "Stable footprints" in
+        // the strategy.
+        match Price::load(e, m, plan) {
+            Ok(price) => Ok(self.base() + price.to_base(spread)),
+            Err(_) if spread == 0 => Ok(self.base()),
+            Err(error) => Err(error),
         }
     }
 

@@ -548,3 +548,29 @@ fn the_heaviest_call_fits_in_a_transaction() {
     assert!(used.write_entries < 100, "{used:?}");
     assert!(used.write_bytes < 66_000, "{used:?}");
 }
+
+/// Entries an exit touches must not depend on how the carry is doing, or an exit
+/// that was simulated a moment earlier fails on the ledger.
+#[test]
+fn an_exit_touches_the_same_entries_in_profit_and_in_loss() {
+    let entries = |lent_rate: i128, owed_rate: i128| {
+        let w = World::new();
+        let s = w.launch(w.carry(10_000, 0, 4_000));
+        let user = w.user(100 * ONE);
+        let shares = s.join(&user, &(100 * ONE), &0);
+        w.wait(5);
+        w.b.set_rates(&w.usd.address, &lent_rate, &RATE_SCALE);
+        w.a.set_rates(&w.usd.address, &RATE_SCALE, &owed_rate);
+        s.exit(&user, &shares, &0);
+        let used = w.e.cost_estimate().resources();
+        (
+            used.disk_read_entries,
+            used.memory_read_entries,
+            used.write_entries,
+        )
+    };
+    let (even, up) = (RATE_SCALE, RATE_SCALE + RATE_SCALE / 1_000);
+    let flat = entries(even, even);
+    assert_eq!(entries(up, even), flat);
+    assert_eq!(entries(even, up), flat);
+}

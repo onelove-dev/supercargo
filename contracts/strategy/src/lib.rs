@@ -4,6 +4,14 @@
 //! spread across Blend pools, inside a mandate fixed at creation. The operator
 //! can move money between approved venues and nowhere else. Members can leave at
 //! any time.
+//!
+//! # Stable footprints
+//!
+//! A Stellar transaction lists the ledger entries it may touch before it runs,
+//! and fails if it touches another. Interest accrues between the simulation that
+//! makes the list and the run itself, so a carry can go from a rounding error of
+//! loss to one of profit in between. An exit therefore touches the same entries
+//! whether there is a profit or not, even when that means writing a zero.
 #![no_std]
 
 mod book;
@@ -190,7 +198,8 @@ impl Strategy {
         }
 
         let mut quote_paid = 0;
-        if let (Some(quote), true) = (&m.quote, gross.quote > 0) {
+        let pays_quote = state.plan.carry.as_ref().is_some() || book.quote_idle > 0;
+        if let (Some(quote), true) = (&m.quote, pays_quote) {
             let profit = if gross.base >= basis { gross.quote } else { 0 };
             quote_paid = gross.quote - Self::take_fees(&e, &terms, &m, quote, profit);
             let sent = TokenClient::new(&e, quote).try_transfer(&me, &from, &quote_paid);
@@ -429,8 +438,9 @@ impl Strategy {
         // If the carry lost money, the member leaves collateral worth their
         // part of the loss, so it does not fall on those who stay.
         let mut withheld = 0;
-        if owes > quote {
-            let loss = Price::load(e, m, plan)?.to_base_up(owes - quote);
+        let price = plan.carry.as_ref().map(|_| Price::load(e, m, plan));
+        if let (Some(price), true) = (price, owes > quote) {
+            let loss = price?.to_base_up(owes - quote);
             let margin = if shares == total {
                 LAST_SHORTFALL_MARGIN_BPS
             } else {
@@ -465,8 +475,8 @@ impl Strategy {
             (&terms.protocol, terms.protocol_fee_bps),
         ] {
             let amount = bps(profit, share);
+            storage::owe(e, to, token, amount);
             if amount > 0 {
-                storage::owe(e, to, token, amount);
                 event::FeeAccrued {
                     to: to.clone(),
                     token: token.clone(),
