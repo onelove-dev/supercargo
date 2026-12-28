@@ -41,7 +41,10 @@ is clearly safer: less debt, less money in a pool that is close to fully lent
 out, or a smaller move from the current plan. In the note, say what the plan
 does and its main risk, using only the numbers given. Do not promise a return.`;
 
-/** The best plan for each distinct shape, so the choice is a real one. */
+/**
+ * A short list with real alternatives, best first: the best plan for each kind of
+ * loan, then the next best plans of any kind until the list is full.
+ */
 export function shortlist(ranking: Candidate[], size = 6): Candidate[] {
   const seen = new Set<string>();
   const distinct = ranking.filter(({ plan }) => {
@@ -50,7 +53,8 @@ export function shortlist(ranking: Candidate[], size = 6): Candidate[] {
     seen.add(shape);
     return true;
   });
-  return distinct.slice(0, size);
+  const others = ranking.filter((c) => !distinct.includes(c));
+  return [...distinct, ...others].slice(0, size).sort((a, b) => b.apr - a.apr);
 }
 
 function question(market: Market, limits: Limits, options: Candidate[], current: Plan | null) {

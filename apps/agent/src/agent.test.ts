@@ -77,6 +77,11 @@ afterEach(() => {
   delete process.env.OPENROUTER_API_KEY;
 });
 
+test("a strategy that only lends still gets a real choice", () => {
+  const lend = [plan(0, 0.25), plan(0, 0.24), plan(0, 0.23)];
+  assert.deepEqual(shortlist(lend, 2), lend.slice(0, 2));
+});
+
 test("the model gets one plan of each shape, best first", () => {
   const list = shortlist([plan(4_000, 0.3), plan(4_000, 0.29), plan(0, 0.2), plan(500, 0.1)], 2);
   assert.deepEqual(
