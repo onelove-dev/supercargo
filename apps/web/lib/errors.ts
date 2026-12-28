@@ -19,8 +19,9 @@ export function explainError(error: unknown): string {
   const code = text.match(/Error\(Contract, #(\d+)\)/)?.[1];
   if (code && CONTRACT[code]) return CONTRACT[code];
   if (/reject|declin|denied|cancel|closed the modal/i.test(text)) return "You cancelled it.";
+  if (/trustline/i.test(text)) return "This account is not set up for USDC yet. Get some first.";
   if (/resulting balance is not within|insufficient|underfunded|#10\)/i.test(text)) {
-    return "This account does not have enough XLM. Keep a little for fees.";
+    return "This account does not have enough. Keep a little XLM for fees.";
   }
   if (/not found|does not exist/i.test(text)) return "This account has no testnet XLM yet.";
   return text.length > 0 && text.length < 160 ? text : "That did not go through. Try again.";

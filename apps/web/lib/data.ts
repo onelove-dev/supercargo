@@ -6,6 +6,8 @@ import {
   listStrategies,
   type Market,
   observe,
+  observeMainnet,
+  REGISTRY,
   type Strategy,
 } from "@supercargo/sdk";
 import { unstable_cache } from "next/cache";
@@ -25,10 +27,14 @@ async function attempt<T>(read: () => Promise<T>): Promise<T | null> {
 }
 
 export const loadStrategies = (): Promise<Strategy[] | null> =>
-  attempt(unstable_cache(listStrategies, ["strategies"], recent));
+  attempt(unstable_cache(listStrategies, ["strategies", REGISTRY], recent));
 
 export const loadMarket = (): Promise<Market | null> =>
-  attempt(unstable_cache(() => observe(), ["market"], recent));
+  attempt(unstable_cache(() => observe(), ["market", REGISTRY], recent));
+
+/** Real rates, for comparison. They move slowly, so read them less often. */
+export const loadMainnet = (): Promise<Market | null> =>
+  attempt(unstable_cache(observeMainnet, ["mainnet", REGISTRY], { revalidate: 300 }));
 
 export interface StrategyPage {
   strategy: Strategy;
