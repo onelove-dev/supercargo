@@ -2,6 +2,7 @@ import { contract } from "@stellar/stellar-sdk";
 import { NETWORK, REGISTRY } from "./config.ts";
 import { registrySpec, strategySpec } from "./generated/specs.ts";
 import type { Plan } from "./optimise.ts";
+import { patiently } from "./rpc.ts";
 
 /** Signs a transaction envelope. A keypair or a browser wallet can provide it. */
 export interface Signer {
@@ -124,11 +125,19 @@ const specs = {
 };
 
 function connect<T>(spec: contract.Spec, contractId: string, signer?: Partial<Signer>): T {
-  return new contract.Client(spec, {
+  const client = new contract.Client(spec, {
     contractId,
     rpcUrl: NETWORK.rpcUrl,
     networkPassphrase: NETWORK.passphrase,
     ...signer,
+  });
+  // Calling a method only prepares a transaction, so it is safe to repeat.
+  return new Proxy(client, {
+    get(target, name) {
+      const method = Reflect.get(target, name);
+      if (typeof method !== "function") return method;
+      return (...args: unknown[]) => patiently(async () => method.apply(target, args));
+    },
   }) as unknown as T;
 }
 

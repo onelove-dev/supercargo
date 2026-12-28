@@ -6,6 +6,7 @@ import { market, reserve } from "./fixtures.ts";
 import { borrowApr, flip, fromReading, marketFor, supplyApr } from "./market.ts";
 import { expectedApr, rank, withoutPosition } from "./optimise.ts";
 import { assessRisk } from "./risk.ts";
+import { patiently } from "./rpc.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 const LEND = { maxWeightBps: 7_000, maxLtvBps: 0 };
@@ -161,4 +162,24 @@ test("amounts convert exactly", () => {
   assert.equal(fromUnits(5_000_000n), 0.5);
   assert.throws(() => toUnits("-1"));
   assert.throws(() => toUnits("1.00000001"));
+});
+
+test("a busy server is asked again, but a real error is not repeated", async () => {
+  let asked = 0;
+  const busyTwice = async () => {
+    asked += 1;
+    // The Stellar SDK throws the server's plain error object, not an Error.
+    if (asked < 3) throw { code: -32_603, message: "preflight queue full; retry later" };
+    return "ready";
+  };
+  assert.equal(await patiently(busyTwice, [0, 0, 0]), "ready");
+  assert.equal(asked, 3);
+
+  asked = 0;
+  const refused = async () => {
+    asked += 1;
+    throw new Error("Error(Contract, #5)");
+  };
+  await assert.rejects(patiently(refused, [0, 0, 0]), /#5/);
+  assert.equal(asked, 1);
 });

@@ -10,7 +10,7 @@ import {
   XLM,
 } from "./config.ts";
 import type { RawFigures, RawReading } from "./contracts.ts";
-import { address, assetKey, reader } from "./rpc.ts";
+import { address, assetKey, patiently, reader } from "./rpc.ts";
 
 /** One asset in one lending pool, in plain units and fractions. */
 export interface Reserve {
@@ -141,7 +141,7 @@ export async function observe(source: Source = TESTNET): Promise<Market> {
     };
   };
   const [{ sequence: ledger }, basePrice, quotePrice, states] = await Promise.all([
-    server.getLatestLedger(),
+    patiently(() => server.getLatestLedger()),
     price(base),
     price(quote),
     Promise.all(venues.map(venue)),

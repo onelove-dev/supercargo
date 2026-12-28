@@ -9,6 +9,25 @@ import {
 } from "@stellar/stellar-sdk";
 import { NETWORK } from "./config.ts";
 
+const BUSY = /queue full|retry later|fetch failed|too many requests|\b(429|502|503|504)\b/i;
+const PAUSES_MS = [400, 1_200, 2_500];
+
+/**
+ * Public servers turn requests away when they are busy. Ask again a few times.
+ * Only for reading and preparing: a transaction must never be sent twice.
+ */
+export async function patiently<T>(ask: () => Promise<T>, pauses = PAUSES_MS): Promise<T> {
+  for (const pause of pauses) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!BUSY.test((error as { message?: string } | null)?.message ?? "")) throw error;
+      await new Promise((done) => setTimeout(done, pause));
+    }
+  }
+  return ask();
+}
+
 /** Reads are simulated, so they need a source account but never a real one. */
 const READER = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
@@ -48,7 +67,7 @@ async function simulate<T>(
     .addOperation(new Contract(contract).call(fn, ...args))
     .setTimeout(60)
     .build();
-  const result = await server.simulateTransaction(tx);
+  const result = await patiently(() => server.simulateTransaction(tx));
   if (rpc.Api.isSimulationError(result)) throw new Error(`${fn} failed: ${result.error}`);
   if (!result.result) throw new Error(`${fn} returned nothing`);
   return scValToNative(result.result.retval) as T;

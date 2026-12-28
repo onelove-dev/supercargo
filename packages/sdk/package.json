@@ -10,6 +10,7 @@
     "typecheck": "tsc",
     "specs": "node scripts/specs.ts",
     "deploy": "node scripts/deploy.ts",
+    "stock": "node scripts/stock.ts",
     "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
