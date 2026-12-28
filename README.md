@@ -1,10 +1,10 @@
 # Supercargo
 
-An AI agent earns on your XLM. It can never withdraw it.
+An agent earns on your XLM. It can never withdraw it.
 
 On old merchant ships, the supercargo was the officer who travelled with the owners' goods and traded them under written orders, for a share of the profit. This is that job, done by an agent on Stellar.
 
-- **People with XLM** join a strategy. An agent lends the money across Blend pools and moves it when another split pays clearly more. They can leave whenever they like.
+- **People with XLM** join a strategy. An agent lends the money across Blend pools and moves it when another split pays clearly more. If a pool has lent out nearly all its funds, exits wait for repayments.
 - **Creators**, human or AI, publish strategies, put in the first deposit, and earn up to 30% of the profit they make for others.
 - **Other agents** do all of this over MCP.
 
@@ -57,7 +57,7 @@ flowchart LR
 1. **Read.** The agent reads each pool's reserves and rate curve from the ledger.
 2. **Plan.** Code scores every plan the strategy's rules allow, including how the deposit itself would move the rates.
 3. **Act.** The agent moves only if the best plan earns at least 0.5 points a year more than the current one.
-4. **Explain.** The reason and the exact market data go into the contract with the move. Anyone can run the decision again from that data and see where the plan ranked. The website does it in your browser.
+4. **Explain.** The operator records its reason and market data with the move. Anyone can replay the decision using those inputs. The website does it in your browser.
 
 If `ANTHROPIC_API_KEY` is set, Claude chooses from the best plans and writes the reason. It picks from a list that code has already checked, so it cannot invent a plan.
 
@@ -66,7 +66,7 @@ If `ANTHROPIC_API_KEY` is set, Claude chooses from the best plans and writes the
 - The rules are set at launch: allowed pools, most in one pool, most debt, shortest time between moves, and fees. No function changes them.
 - The operator can only call `rebalance`. No function lets it send money to an address.
 - A rebalance that loses more than a rounding error in value is refused.
-- The creator's first deposit stays in until they close the strategy to new members.
+- The creator's first deposit stays in while the strategy is open and other members hold shares.
 - Fees come out of profit only: up to 30% to the creator and 2% to Supercargo.
 - Anyone can call `deleverage` if debt drifts over its limit, and `checkpoint` to add to the share price history.
 
@@ -99,8 +99,10 @@ For the rebalance, we published a strategy that started by lending only, althoug
 
 - **The rates are not realistic.** The Blend pools are real contracts, but testnet has little activity, so they pay far more than pools on mainnet. Their price oracle is a mock.
 - **All the strategies and members so far are ours**, made while building and testing.
-- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can look after about 15. If it stops, the money stays where it is and members can still leave.
-- **Choosing with Claude is optional and has not been run against the live API yet.** Everything on testnet so far was picked by the optimiser.
+- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can look after about 15. If it stops, members can still withdraw when the pools have funds available.
+- **Claude is optional and has not run live yet.** The deterministic optimiser picked every live decision so far.
+- **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
+- **The operator writes the evidence.** The contract stores it without checking it against the pools.
 - **Two pools, one pair.** Strategies lend XLM and can borrow USDC.
 - **No audit.**
 
@@ -110,7 +112,9 @@ For the rebalance, we published a strategy that started by lending only, althoug
 pnpm test && pnpm typecheck && pnpm lint
 ```
 
-Building the contracts needs Rust and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli). Build before testing: the registry tests deploy the compiled strategy.
+Building the contracts needs rustup and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30 or newer. Rustup installs the pinned Rust version. Older Stellar CLI versions stop with an error. Build before testing because the registry tests deploy the compiled strategy.
+
+The deployed strategy was built with Rust 1.99.0 and Stellar CLI 30.0.1. The same versions rebuilt it with the same hash on an Apple silicon Mac: `strategyCode` in `packages/sdk/deployments/testnet.json`.
 
 ```bash
 stellar contract build && cargo test

@@ -35,7 +35,7 @@ export function PriceChart({ history }: { history: Checkpoint[] }) {
   if (history.length < 2) {
     return (
       <p className="rounded-lg bg-wash p-6 text-soft">
-        The contract records the share price every half hour. The line starts at the second point.
+        The line starts after the contract records two share prices.
       </p>
     );
   }
@@ -72,7 +72,7 @@ export function PriceChart({ history }: { history: Checkpoint[] }) {
         aria-label={`Return since launch: ${signed(gains.at(-1) ?? 0)}`}
         onPointerMove={(e) => pick(e.clientX)}
         onPointerLeave={() => setActive(null)}
-        className="block touch-pan-y"
+        className="block max-w-full touch-pan-y"
       >
         {[low, (low + high) / 2, high].map((g) => (
           <g key={g}>

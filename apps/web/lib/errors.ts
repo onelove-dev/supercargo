@@ -6,8 +6,8 @@ const CONTRACT: Record<string, string> = {
   6: "The price moved too far while you were confirming. Try again.",
   7: "You do not hold that much in this strategy.",
   8: "That would leave too little behind. Take everything out instead.",
-  9: "The creator's first deposit stays in while the strategy is open.",
-  12: "The price feed is out of date, so deposits are paused. You can still leave.",
+  9: "The creator's first deposit stays in while the strategy is open and other members hold shares.",
+  12: "The price feed is out of date. Try again when it updates.",
   15: "There is nothing to collect.",
 };
 
