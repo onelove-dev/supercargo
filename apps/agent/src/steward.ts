@@ -8,6 +8,7 @@ import {
   explorerUrl,
   getStrategy,
   listStrategyIds,
+  type Market,
   marketFor,
   observe,
   perform,
@@ -46,8 +47,12 @@ export async function launch(terms: Terms, bond: number, signer: Signer): Promis
 }
 
 /** Decide what a strategy should do now. Changes nothing. */
-export async function review(strategy: Strategy, now = Date.now() / 1000): Promise<Review> {
-  const market = withoutPosition(marketFor(await observe(), strategy.venues), positionOf(strategy));
+export async function review(
+  strategy: Strategy,
+  live: Market,
+  now = Date.now() / 1000,
+): Promise<Review> {
+  const market = withoutPosition(marketFor(live, strategy.venues), positionOf(strategy));
   const { limits, value, plan } = strategy;
   const pick = await advise(market, limits, value, plan);
   const decision = decide(market, limits, value, pick ?? undefined);
@@ -71,38 +76,56 @@ export async function rebalance(r: Review, signer: Signer): Promise<Sent<bigint>
 }
 
 /** Every open strategy this key operates. */
-export async function mine(signer: Signer): Promise<Strategy[]> {
-  const market = await observe();
+export async function mine(signer: Signer, market: Market): Promise<Strategy[]> {
   const all = await Promise.all((await listStrategyIds()).map((id) => getStrategy(id, market)));
   return all.filter((s) => s.open && s.operator === signer.publicKey);
 }
 
 const percent = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(2)}%`);
 
-/** One round: review every strategy and act where it pays. */
+/**
+ * One round: review every strategy, move the ones where it pays, then bring
+ * track records up to date. The market is read once, because a hosted agent may
+ * only make so many calls per round. Moves come first, so running out of calls
+ * can only delay the bookkeeping.
+ */
 export async function tend(signer: Signer, log: (line: string) => void): Promise<void> {
-  for (const strategy of await mine(signer)) {
+  // One strategy in trouble must not stop the others from being looked after.
+  const attempt = async (s: Strategy, work: () => Promise<void>) => {
     try {
-      await tendOne(strategy, signer, log);
+      await work();
     } catch (error) {
-      // One strategy in trouble must not stop the others from being looked after.
-      log(`${strategy.name}: will try again, ${(error as Error).message}`);
+      log(`${s.name}: will try again, ${(error as Error).message}`);
     }
-  }
-}
+  };
 
-async function tendOne(strategy: Strategy, signer: Signer, log: (line: string) => void) {
-  const r = await review(strategy);
-  log(`${strategy.name}: earning ${percent(r.now)}, best plan ${percent(r.next)}, ${r.action}`);
-  if (r.action === "rebalance") {
-    const { hash } = await rebalance(r, signer);
-    log(r.decision.note);
-    log(explorerUrl("tx", hash));
-    return;
+  let market = await observe();
+  let moved = false;
+  const quiet: Strategy[] = [];
+  for (const s of await mine(signer, market)) {
+    await attempt(s, async () => {
+      // Our own move changed the rates, so look again before the next decision.
+      if (moved) market = await observe();
+      moved = false;
+      const r = await review(s, market);
+      log(`${s.name}: earning ${percent(r.now)}, best plan ${percent(r.next)}, ${r.action}`);
+      if (r.action !== "rebalance") {
+        quiet.push(s);
+        return;
+      }
+      moved = true;
+      const { hash } = await rebalance(r, signer);
+      log(r.decision.note);
+      log(explorerUrl("tx", hash));
+    });
   }
-  const recorded = strategy.history.at(-1)?.time ?? 0;
-  if (Date.now() / 1000 - recorded >= CHECKPOINT_EVERY) {
-    await checkpoint(strategy.id, signer);
-    log(`${strategy.name}: added a point to the track record`);
+
+  for (const s of quiet) {
+    const recorded = s.history.at(-1)?.time ?? 0;
+    if (Date.now() / 1000 - recorded < CHECKPOINT_EVERY) continue;
+    await attempt(s, async () => {
+      await checkpoint(s.id, signer);
+      log(`${s.name}: added a point to the track record`);
+    });
   }
 }

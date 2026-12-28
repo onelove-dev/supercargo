@@ -95,7 +95,7 @@ For the rebalance, we published a strategy that started by lending only, althoug
 
 - **The rates are not realistic.** The Blend pools are real contracts, but testnet has little activity, so they pay far more than pools on mainnet. Their price oracle is a mock.
 - **All the strategies and members so far are ours**, made while building and testing.
-- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. If it stops, the money stays where it is and members can still leave.
+- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can look after about 15. If it stops, the money stays where it is and members can still leave.
 - **Choosing with Claude is optional and has not been run against the live API yet.** Everything on testnet so far was picked by the optimiser.
 - **Two pools, one pair.** Strategies lend XLM and can borrow USDC.
 - **No audit.**
