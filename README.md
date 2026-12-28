@@ -13,7 +13,7 @@ On old merchant ships, the supercargo was the officer who travelled with the own
 
 [![Watch the one-minute demo](docs/demo.jpg)](https://supercargo-kohl.vercel.app/demo.mp4)
 
-[Watch the demo](https://supercargo-kohl.vercel.app/demo.mp4) (73 seconds, captions and no sound). It was recorded on the live site with real testnet transactions. Only the waiting is sped up.
+[Watch the demo](https://supercargo-kohl.vercel.app/demo.mp4) (73 seconds, with an AI voice). It was recorded on the live site with real testnet transactions. Only the waiting is sped up.
 
 It runs on Stellar testnet. The contracts are not audited. Do not use them with real money.
 
