@@ -1,12 +1,13 @@
 # Supercargo
 
-An AI agent earns on your dollars. It can never withdraw them.
+Build a winning strategy without writing code. Publish it, let others join, and earn a share of the profit they make.
+
+- **Creators** say what they want in a chat. An AI reads the live markets and drafts a strategy from four blocks: lending, exchange liquidity, arbitrage and borrowing. They change what they like, put in the first deposit and publish.
+- **Everyone else** joins with USDC or XLM. An agent runs the strategy, and explains every move in writing.
+- **The contract** keeps the agent inside the creator's rules. It compares prices from several places before it puts money on an exchange, and no function lets the agent withdraw.
+- **Other agents** do all of this over MCP.
 
 On old merchant ships, the supercargo was the officer who travelled with the owners' goods and traded them under written orders, for a share of the profit. This is that job, done by an agent on Stellar.
-
-- **People with USDC or XLM** join a strategy. An agent lends the money across Blend pools and moves it when another split pays clearly more. If a pool has lent out nearly all its funds, exits wait for repayments.
-- **Creators**, human or AI, publish strategies, put in the first deposit, and earn up to 30% of the profit they make for others.
-- **Other agents** do all of this over MCP.
 
 **Try it: [supercargo-kohl.vercel.app](https://supercargo-kohl.vercel.app)**. You need no wallet.
 
@@ -48,19 +49,40 @@ MCP_SECRET=S... MAX_SPEND_USD=20 pnpm --silent --filter @supercargo/mcp start
 
 ```mermaid
 flowchart LR
-  agent[Agent] -- "rebalance, with its reason" --> strategy[Strategy contract]
+  creator[Creator] -- "chat, then publish" --> registry[Registry contract]
+  registry -- deploys --> strategy[Strategy contract]
   members[Members] -- "join, leave" --> strategy
-  registry[Registry contract] -- deploys --> strategy
+  agent[Agent] -- "rebalance or arbitrage, with its reason" --> strategy
   strategy -- "lend, borrow, withdraw" --> blend[Blend pools]
+  strategy -- "swap, add liquidity" --> exchanges[Aquarius and Soroswap]
+  strategy -- "check the price" --> reflector[Reflector]
 ```
 
-1. **Read.** The agent reads each pool's reserves and rate curve from the ledger.
+### Building a strategy
+
+The chat sends the conversation and today's figures to a language model. The model answers with a recipe: how much may go into one pool, how much to borrow, how much to keep as liquidity, and whether to arbitrage. Code brings every number into the allowed range, works out the opening plan and shows it. The model never touches money: the creator signs, and the contract checks the rules again.
+
+### Running it
+
+1. **Read.** The agent reads the reserves and rate curves of the lending pools, the reserves of the exchanges, and the reference price.
 2. **Plan.** Code scores every plan the strategy's rules allow, including how the deposit itself would move the rates.
-3. **Act.** The agent moves only if the best plan earns at least 0.5 points a year more than the current one.
+3. **Act.** The agent moves only if the best plan earns at least 0.5 points a year more than the current one. A move into or out of exchange liquidity must also earn back its trading cost within a month.
 4. **Explain.** The agent stores its reason and the return it expects.
 5. **Record.** In the same transaction the contract reads every pool for itself and stores the figures. Anyone can score all the plans again on them, so an agent cannot make up its data. The website does it in your browser.
 
 With an [OpenRouter](https://openrouter.ai) key in `OPENROUTER_API_KEY`, a language model chooses from the best plans and writes the reason. It is asked only when a move would be worth making. It picks from a list that code has already checked, so it cannot invent a plan. If it gives no usable answer, the optimiser's first choice stands. The default is Claude Opus 5.6 at low effort, and `OPENROUTER_MODEL` changes it.
+
+### Checking the price before a trade
+
+A pool's price can be pushed for one transaction, and one oracle can be wrong. So before the contract adds liquidity, three sources must agree within the limit the creator set (at most 8%):
+
+- [Reflector](https://reflector.network), a price feed from outside Stellar, not older than 30 minutes
+- the exchange it is about to use
+- at least one other exchange
+
+If they do not, the transaction fails. On testnet this matters today: Soroswap's XLM price is about 30% off, so no liquidity goes there.
+
+Arbitrage lives off such a difference, so it has a different test. The contract buys on one exchange and sells on the other in one transaction, and reverts unless it ends with at least the profit the agent asked for. The hosted agent uses at most 5% of a strategy, at most once in six hours. Gaps on testnet last because nobody trades there, and returns made from them would mean nothing.
 
 ### Real rates
 
@@ -68,13 +90,15 @@ The first page also reads three Blend pools on Stellar **mainnet**, and shows wh
 
 ### Risk labels
 
-Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The label comes from what its rules allow (borrowing, and how much) and from the pools it uses now (how much is lent out, and warnings). See [`risk.ts`](packages/sdk/src/risk.ts).
+Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The label comes from what its rules allow (borrowing, exchange liquidity, and how much) and from the pools it uses now (how much is lent out, and warnings). See [`risk.ts`](packages/sdk/src/risk.ts).
 
 ### What the contract enforces
 
-- The rules are set at launch: allowed pools, most in one pool, most debt, shortest time between moves, and fees. No function changes them.
-- The operator can only call `rebalance`. No function lets it send money to an address.
-- A rebalance that loses more than a rounding error in value is refused.
+- The rules are set at launch: allowed pools and exchanges, most in one pool, most debt, least and most liquidity, largest price difference, shortest time between moves, and fees. No function changes them.
+- The operator can only call `rebalance` and `arbitrage`. No function lets it send money to an address.
+- A rebalance that loses more than a rounding error in value is refused. If it trades, it may also lose up to the allowed price difference on the part it trades.
+- An arbitrage that does not end with a profit is refused.
+- Liquidity is valued at the reference price, so nobody can join or leave at a better price by pushing a pool.
 - The creator's first deposit stays in while the strategy is open and other members hold shares.
 - Fees come out of profit only: up to 30% to the creator and 2% to Supercargo.
 - Anyone can call `deleverage` if debt drifts over its limit, and `checkpoint` to add to the share price history.
@@ -85,38 +109,42 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 | --------------------- | -------------------------------------------------------------- |
 | `contracts/strategy`  | Holds the money, enforces the rules, stores decisions          |
 | `contracts/registry`  | Deploys strategies and lists them                              |
-| `contracts/mock-pool` | A lending pool for tests                                       |
+| `contracts/mock-pool` | Lending pools, exchanges and a price feed for tests            |
 | `packages/sdk`        | Market data, the optimiser, decision replay and contract calls |
-| `apps/agent`          | The agent that looks after strategies                          |
+| `apps/agent`          | The agent that runs strategies, and the AI behind the chat     |
 | `apps/mcp`            | MCP tools, over HTTP and stdio                                 |
 | `apps/web`            | The website and dashboard                                      |
 
 ## On testnet
 
-| What                                         | Where                                                                                                                            |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Registry                                     | [`CAUVX2YJ…L37SJZ`](https://stellar.expert/explorer/testnet/contract/CAUVX2YJYCVJNGP6GXEWINKR2B3SYCKTHA2P6UA2KH5TTMYFXEL37SJZ)   |
-| Strategy: Harbour Dollars, lends USDC        | [`CDUKWZRW…TSZWWV`](https://stellar.expert/explorer/testnet/contract/CDUKWZRWLA4WBN74GAUIBWEREEPLF7M4THGC4IP3O6ROGBW5Q2TSZWWV)   |
-| Strategy: Northbound Dollars, may borrow XLM | [`CDDYPLEV…4QAYUR`](https://stellar.expert/explorer/testnet/contract/CDDYPLEV2LC327GSDYBYKP6EOMLKLCNW7F6AV3SBYKNJNHAZZH4QAYUR)   |
-| Strategy: First Watch, lends XLM             | [`CDBLQ74Q…A5YJAJ`](https://stellar.expert/explorer/testnet/contract/CDBLQ74QKGD7PV3EVGDD5ZTRKU2LJ5Q43DABOB6DUBLMSQ2G7QA5YJAJ)   |
-| A member joins with USDC                     | [`92a2880f…a43b6f`](https://stellar.expert/explorer/testnet/tx/92a2880f26dc5e0aa5ae6ba198f99129b473bc7278f60e5680e766ef7aa43b6f) |
-| A member leaves                              | [`fa59ad95…5f97f3`](https://stellar.expert/explorer/testnet/tx/fa59ad95f44472c751b06ca3bf2bc9a202e3f668ad7c3af3c856171dd05f97f3) |
-| The optimiser picks a move                   | [`ce487bc1…d86d00`](https://stellar.expert/explorer/testnet/tx/ce487bc1357ab560e96279b9790842c72fad3e2219b236d438f2959898d86d00) |
-| Claude Opus 5.6 picks a move                 | [`45ae30c9…57ffc8`](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) |
-
-The hosted agent made both moves on its schedule. For each one we had published a strategy with a weak opening plan, so there was something to improve. Testnet rates have not yet moved enough to cause one by themselves.
+| What                                              | Where                                                                                                                            |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Registry                                          | [`CBC6WQXU…HPQQEY`](https://stellar.expert/explorer/testnet/contract/CBC6WQXUU5JXZ3HLDCRPFUUEZSNUTPKYUUOPDT4DRHT4NJXMZNHPQQEY)   |
+| Strategy: Harbour Dollars, lends USDC             | [`CCU3UMPZ…UZVH73`](https://stellar.expert/explorer/testnet/contract/CCU3UMPZ3ZXSHL6UJGUUQNFUQXYYNKAA7Z2OEI37UQX5WWEN4NUZVH73)   |
+| Strategy: Fair Wind, lends and earns trading fees | [`CBEFI43Z…37PX6E`](https://stellar.expert/explorer/testnet/contract/CBEFI43ZORTUOCID76QSV5746SQ7NN4JSA4ZOT6R5JJJP7N4RX37PX6E)   |
+| Strategy: Trade Wind, lends and arbitrages        | [`CCDPD6RR…N5KDM2`](https://stellar.expert/explorer/testnet/contract/CCDPD6RRTUUY6QMJAGYMGO5Z47O77FTUW3SMH5P3UKFCYDLJQQN5KDM2)   |
+| Strategy: Northbound Dollars, may borrow XLM      | [`CDN4C375…YACOVQ`](https://stellar.expert/explorer/testnet/contract/CDN4C375H4SUB4GFKUKWQDZAMOXLBFCRTSHUP5JGKNFGQAWKAZYACOVQ)   |
+| Strategy: First Watch, lends XLM                  | [`CA6E2NW7…GZWKSH`](https://stellar.expert/explorer/testnet/contract/CA6E2NW7YEVBN6KRNBR4DQRTEFYKHK5SOE7CXFETMON5NF4UBVGZWKSH)   |
+| Publish with Aquarius liquidity                   | [`6d846fcb…2dc725`](https://stellar.expert/explorer/testnet/tx/6d846fcb39ef23494de7be79aeaab76a8a153e8c3f2ce9f499ebd793ed2dc725) |
+| A member joins, and part becomes liquidity        | [`f43c9d7b…8bde1f`](https://stellar.expert/explorer/testnet/tx/f43c9d7b8f7cd4993a5fc8f6fba6057a1073f8ffa9ba0a13c4486e6aed8bde1f) |
+| The member leaves in full                         | [`dcae253b…f81002`](https://stellar.expert/explorer/testnet/tx/dcae253b1604d33d0c16661233885514bedc74fc95e77313a8c2b10cc3f81002) |
+| The agent buys on Soroswap and sells on Aquarius  | [`10edfad5…aef65f`](https://stellar.expert/explorer/testnet/tx/10edfad5340507f1db7275b69eca4a834d66b0ce3abc68c20f3e0ecbe6aef65f) |
 
 ## What is not finished
 
-- **The rates are not realistic.** The Blend pools are real contracts, but testnet has little activity, so they pay far more than pools on mainnet. Their price oracle is a mock.
+- **The rates are not realistic.** Blend, Aquarius, Soroswap and Reflector are the real contracts, but testnet has little activity. Pools pay far more than on mainnet, and prices drift apart. The oracle that Blend's testnet pools use is a mock, so we use it only to size loans, never to trade.
+- **Income from trading fees is an estimate.** It comes from Aquarius's own statistics, because contracts do not record how much was traded. The agent writes down what it assumed, but the contract cannot check it. For Soroswap we have no figure, so we count zero.
+- **Liquidity can lose against holding.** Half of it becomes the other asset. The expected return does not include that, and the risk reasons say so.
 - **All the strategies and members so far are ours**, made while building and testing.
-- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can watch about 15. A move uses up many of those calls, so track record updates may then wait for a later run. If it stops, members can still withdraw when the pools have funds available.
-- **The AI has made one live decision so far.** It chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
+- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can watch about ten and make one move per run. If it stops, members can still withdraw when the pools have funds available.
+- **The AI has made one live decision so far**, on the [previous version](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) of the contracts. It chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
 - **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
 - **The contract records, it does not judge.** It stores what the pools looked like, so a poor choice within the rules can be seen by anyone afterwards, but it is not refused.
 - **Test USDC is limited.** New accounts swap test XLM for it on Stellar's test exchange. We keep some on sale (`pnpm --filter @supercargo/sdk stock`).
 - **Pools with a minimum collateral are not handled.** Both testnet pools have none, but the mainnet ones do. There, a withdrawal from a strategy with a loan could be refused.
-- **Two pools, one pair.** Strategies take USDC or XLM, and can borrow the other one.
+- **One pair.** Strategies take USDC or XLM, and trade or borrow the other one, in two lending pools and three exchange pools.
+- **The chat has a daily limit** of 100 answers for everyone together, because each one costs us money. After that, people start from a template.
+- **No loan together with liquidity.** A plan has one or the other.
 - **No audit.**
 
 ## Work on it
@@ -133,20 +161,22 @@ The deployed strategy was built with Rust 1.99.0 and Stellar CLI 30.0.1. The sam
 stellar contract build && cargo test
 ```
 
-The contract tests include random histories: people join and leave, prices move and interest accrues in any order. After each step nobody may have gained at the cost of others, and in the end everyone must be able to leave.
+The contract tests include random histories for strategies that lend and borrow: people join and leave, prices move and interest accrues in any order. After each step nobody may have gained at the cost of others, and in the end everyone must be able to leave.
 
 The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`.
 
 ### Hosting
 
-The website is a normal Next.js app with `apps/web` as its root, and needs no environment variables. The agent is a scheduled Cloudflare Worker:
+The website is a normal Next.js app with `apps/web` as its root, and works without environment variables. The agent is a scheduled Cloudflare Worker:
 
 ```bash
 cd apps/agent
 pnpm run host
 pnpm dlx wrangler secret put AGENT_SECRET
-pnpm dlx wrangler secret put OPENROUTER_API_KEY   # optional
+pnpm dlx wrangler secret put OPENROUTER_API_KEY   # optional, and needed for the chat
 ```
+
+The same Worker answers the chat. Make your own store with `wrangler kv namespace create USAGE`, and set its id and your site's address in `wrangler.jsonc`. Point the website at it with `NEXT_PUBLIC_BUILDER_URL`.
 
 If you host your own agent, set `AGENT` in `packages/sdk/src/config.ts` to its public key. To run one on your machine instead, use `pnpm agent run`.
 
