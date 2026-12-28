@@ -7,7 +7,7 @@ const FILLS = ["#1c4fd8", "#d98a00", "#0a8f74", "#7340d0", "#c2407a"];
 /** Where a strategy's money is right now. */
 export function Allocation({ strategy }: { strategy: Strategy }) {
   const { venues, exchanges, liquidity, supplied, idle, debt, lent, plan } = strategy;
-  const parts = [
+  const all = [
     ...venues.map((v, i) => ({
       name: venueName(v),
       value: supplied[i] ?? 0,
@@ -19,8 +19,10 @@ export function Allocation({ strategy }: { strategy: Strategy }) {
       fill: FILLS[venues.length + i] ?? FILLS[0],
     })),
     { name: "Not in use", value: idle, fill: "#a9adba" },
-  ].filter((p) => p.value > 0.005);
-  const total = parts.reduce((sum, p) => sum + p.value, 0);
+  ];
+  const total = all.reduce((sum, p) => sum + p.value, 0);
+  // Rounding leaves crumbs that would only clutter the list.
+  const parts = all.filter((p) => p.value > total * 0.005);
   const { carry } = plan;
   const base = symbolOf(strategy);
   const quote = otherAsset(strategy.asset).symbol;
