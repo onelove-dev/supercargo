@@ -53,6 +53,9 @@ export const ORACLE = "CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI"
 
 export const REGISTRY: string = deployment.registry;
 
+/** The hosted agent. Name it as operator and it looks after your strategy. */
+export const AGENT = "GDSGI2L6EECLZUZQZRCKECZUQA5ASVFGOS5MXCEMQOA5XBKLKA2SIG77";
+
 export function assetInfo(address: string): AssetInfo {
   const known = ASSETS.find((a) => a.address === address);
   const short = `${address.slice(0, 4)}…${address.slice(-4)}`;

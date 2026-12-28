@@ -93,6 +93,11 @@ export async function listStrategyIds(): Promise<string[]> {
   return (await Promise.all(pages)).flat();
 }
 
+/** Whether our registry deployed this contract. */
+export async function isStrategy(id: string): Promise<boolean> {
+  return (await registryContract().is_strategy({ strategy: id })).result;
+}
+
 export async function getStrategy(id: string, market?: Market): Promise<Strategy> {
   const client = strategyContract(id);
   const [snapshotTx, historyTx, live] = await Promise.all([
