@@ -258,6 +258,12 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
                 ? "Waiting for the network…"
                 : `Take out about ${amount((held.value * share) / 100, 2)} ${symbol}`}
             </button>
+            {strategy.liquidity.some((x) => x > 0) && (
+              <p className="text-[14px] text-soft">
+                Part of the money is in exchange pools and has to be sold first. That costs a
+                little, so expect slightly less.
+              </p>
+            )}
             <p className="text-[14px] text-soft">
               If a pool has lent out nearly all its funds, you’ll need to wait for repayments.
             </p>
