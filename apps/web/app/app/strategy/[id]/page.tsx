@@ -57,7 +57,7 @@ export default async function StrategyPage({ params }: Props) {
   const { strategy: s, decisions, trades } = page;
   const figures = [
     ["Yearly rate now, after fees", percent(s.apr)],
-    ["Since launch", signed(s.sharePrice - 1)],
+    ["One share since launch", signed(s.sharePrice - 1)],
     ["Holds", `${amount(s.value, 0)} ${symbolOf(s)}`],
     ["Members", String(s.members)],
   ];
@@ -166,7 +166,7 @@ export default async function StrategyPage({ params }: Props) {
             )}
           </Section>
         )}
-        <Section title="Every move, and the reason for it">
+        <Section title="Every plan, and the reason for it">
           <Decisions decisions={decisions} limits={s.limits} />
         </Section>
         <Section title="Rules nobody can change">

@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { type Candidate, type Market, type Strategy, USDC, XLM } from "@supercargo/sdk";
+import {
+  type Candidate,
+  expectedApr,
+  explain,
+  type Market,
+  positionOf,
+  rank,
+  type Strategy,
+  USDC,
+  withoutPosition,
+  XLM,
+} from "@supercargo/sdk";
 import { advise, shortlist } from "./advisor.ts";
 import { draft } from "./builder.ts";
 import { chance, hurdle, inTurn, review } from "./steward.ts";
@@ -126,6 +137,48 @@ test("the model is asked only when moving is worth it and allowed", async () => 
   assert.equal(move.action, "rebalance");
   assert.equal(move.decision?.evidence.by, "anthropic/claude-opus-5.6");
   assert.equal(calls.length, 1);
+});
+
+test("without a usable answer, the optimiser picks the best plan that clears its hurdle", async () => {
+  answer({ candidate: 99, note: "Not on the list." });
+  const trading = { minLiquidityBps: 0, maxLiquidityBps: 2_000, maxGapBps: 500, arbitrage: false };
+  const exchange = {
+    address: "X",
+    name: "X",
+    base: 100_000,
+    quote: 1_000_000,
+    fee: 0.003,
+    feeApr: 0.05,
+  };
+  const live = {
+    ...market(),
+    exchanges: [exchange, { ...exchange, address: "Y", name: "Y", feeApr: 0 }],
+  };
+  const current = strategy([6_500, 3_500]);
+  const s = {
+    ...current,
+    asset: XLM.address,
+    exchanges: ["X", "Y"],
+    limits: { ...LEND, trading },
+    plan: { ...current.plan, liquidityBps: [0, 0] },
+  };
+  const adjusted = withoutPosition(live, positionOf(s));
+  const ranking = rank(adjusted, s.limits, s.value);
+  const best = ranking[0];
+  const lend = ranking.find((c) => c.plan.liquidityBps.every((w) => w === 0));
+  const now = expectedApr(adjusted, s.plan, s.value);
+  assert.ok(best && lend && now !== null);
+  assert.ok(best.plan.liquidityBps.some((w) => w > 0));
+  assert.ok(best.apr - now < hurdle(s.plan, best.plan));
+  assert.ok(lend.apr - now >= hurdle(s.plan, lend.plan));
+
+  const move = await review(s, live, 10_000);
+  assert.equal(calls.length, 1);
+  assert.equal(move.action, "rebalance");
+  assert.deepEqual(move.decision?.plan, lend.plan);
+  assert.equal(move.decision?.note, explain(adjusted, lend));
+  assert.equal(move.decision?.evidence.by, "optimiser");
+  assert.equal(move.next, lend.apr);
 });
 
 const RECIPE = {

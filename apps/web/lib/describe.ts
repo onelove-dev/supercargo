@@ -26,5 +26,7 @@ export function decider(by: string | undefined): string {
   const model = by.split("/")[1];
   if (!model) return by;
   const words = model.split("-");
-  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  const name = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  // The chain cannot prove which model it was.
+  return `${name}, according to the operator`;
 }

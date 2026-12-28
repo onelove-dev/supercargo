@@ -86,6 +86,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [usdc, setUsdc] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [setupNotice, setSetupNotice] = useState<string | null>(null);
 
   const who = signer?.publicKey;
 
@@ -117,6 +118,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const attempt = useCallback(async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
+    setSetupNotice(null);
     try {
       await work();
     } catch (e) {
@@ -146,8 +148,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           await fundTestAccount(s.publicKey);
         }
         if ((await getBalance(USDC.address, s.publicKey)) === 0n) {
-          // XLM is enough to start with, so a failed swap must not get in the way.
-          await getTestUsdc(s).catch((e) => console.warn("No test USDC:", e));
+          await getTestUsdc(s).catch((e) => setSetupNotice(explainError(e)));
         }
         setSigner(s);
         setKind("test");
@@ -180,6 +181,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setKind(null);
     setXlm(null);
     setUsdc(null);
+    setSetupNotice(null);
   }, []);
 
   const value = useMemo(
@@ -212,5 +214,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       refresh,
     ],
   );
-  return <Context value={value}>{children}</Context>;
+  return (
+    <Context value={value}>
+      {setupNotice && (
+        <div role="status" className="bg-wash py-3 text-[15px] text-ink">
+          <p className="shell">{setupNotice}</p>
+        </div>
+      )}
+      {children}
+    </Context>
+  );
 }

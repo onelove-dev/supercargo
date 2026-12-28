@@ -16,7 +16,8 @@ export function ConnectChoices() {
         Connect a Stellar wallet
       </button>
       <p className="text-[14px] text-soft">
-        The test account lives in this browser and comes with free test USDC and XLM.
+        The test account lives in this browser. It comes with free test XLM you can swap for test
+        USDC.
       </p>
       {error && (
         <p role="alert" className="text-[14px] text-alarm">
@@ -38,7 +39,7 @@ export function TestMoney({ asset }: { asset: AssetInfo }) {
       onClick={swap ? addTestUsdc : addTestXlm}
       disabled={busy}
     >
-      {busy ? "One moment…" : swap ? "Swap 500 test XLM for USDC" : "Get free test XLM"}
+      {busy ? "One moment…" : swap ? "Swap test XLM for USDC" : "Get free test XLM"}
     </button>
   );
 }

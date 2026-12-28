@@ -18,6 +18,7 @@ import {
   otherAsset,
   type Strategy,
   send,
+  TransactionFailed,
   toUnits,
   USDC,
   XLM,
@@ -40,11 +41,12 @@ interface Done {
 const KEEP = 5;
 
 /** What leaving would pay now, for one choice of how much to take out. */
-interface Quote {
+type Quote = {
+  who: string;
+  strategyId: string;
   shares: bigint;
-  base: number;
-  other: number;
-}
+  round: number;
+} & ({ base: bigint; other: number } | { why: string });
 
 interface Owed {
   asset: AssetInfo;
@@ -66,7 +68,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   const [deposit, setDeposit] = useState("");
   const [share, setShare] = useState(100);
   const [quote, setQuote] = useState<Quote | null>(null);
-  const [refused, setRefused] = useState<{ shares: bigint; why: string } | null>(null);
+  const [quoteRound, setQuoteRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
@@ -99,22 +101,21 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   // Ask the contract what it would pay, once the slider rests.
   useEffect(() => {
     if (tab !== "leave" || !who || leaving === 0n) return;
+    const request = { who, strategyId: strategy.id, shares: leaving, round: quoteRound };
     let current = true;
     const timer = setTimeout(async () => {
       try {
         const { base, quote } = (await buildExit(strategy, who, leaving)).result.unwrap();
-        if (!current) return;
-        setQuote({ shares: leaving, base: fromUnits(base), other: fromUnits(quote) });
-        setRefused(null);
+        if (current) setQuote({ ...request, base, other: fromUnits(quote) });
       } catch (e) {
-        if (current) setRefused({ shares: leaving, why: explainError(e) });
+        if (current) setQuote({ ...request, why: explainError(e) });
       }
     }, 400);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [tab, who, leaving, strategy]);
+  }, [tab, who, leaving, strategy, quoteRound]);
 
   // Phones and desktops each get a copy of this panel, so ids must differ.
   const id = useId();
@@ -157,15 +158,30 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       return { hash, text: `You put in ${amount(value)} ${symbol}. It is already earning.` };
     });
 
+  const currentQuote =
+    quote?.who === who &&
+    quote?.strategyId === strategy.id &&
+    quote.shares === leaving &&
+    quote.round === quoteRound
+      ? quote
+      : null;
+  const pays = currentQuote && "base" in currentQuote ? currentQuote : null;
+  const blocked = currentQuote && "why" in currentQuote ? currentQuote.why : null;
+
   const leave = () =>
     act(async () => {
       if (!signer || !holding) throw new Error("Connect an account first.");
       const fresh = await getStrategy(strategy.id);
       const other = otherAsset(fresh.asset);
       const canReceive = !fresh.quote || (await hasTrustline(signer.publicKey, other));
-      const { hash, result } = await send(
-        await buildExit(fresh, signer.publicKey, leaving, signer),
-      );
+      const tx = await buildExit(fresh, signer.publicKey, leaving, signer, pays?.base);
+      const simulatedRefusal = tx.result.isErr();
+      const { hash, result } = await send(tx).catch((error) => {
+        if (simulatedRefusal || error instanceof TransactionFailed) {
+          setQuoteRound((round) => round + 1);
+        }
+        throw error;
+      });
       const base = `You got back ${amount(fromUnits(result.base), 6)} ${symbol}`;
       if (result.quote === 0n) return { hash, text: `${base}.` };
       const profit = `${amount(fromUnits(result.quote), 6)} ${other.symbol}`;
@@ -187,8 +203,6 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       return { hash, text: `You collected ${amount(fromUnits(result), 6)} ${asset.symbol}.` };
     });
 
-  const pays = quote?.shares === leaving ? quote : null;
-  const blocked = refused?.shares === leaving ? refused.why : null;
   const held = holding && holding.shares > 0 ? holding : null;
   const bonded = signer?.publicKey === strategy.creator && strategy.open && strategy.members > 1;
 
@@ -291,11 +305,16 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
               onChange={(e) => setShare(Number(e.target.value))}
               className="h-11 w-full accent-signal"
             />
-            <button type="button" className="button min-h-12" onClick={leave} disabled={busy}>
+            <button
+              type="button"
+              className="button min-h-12"
+              onClick={leave}
+              disabled={busy || (!pays && !blocked)}
+            >
               {busy
                 ? "Waiting for the network…"
                 : pays
-                  ? `Take out about ${amount(pays.base, 4)} ${symbol}`
+                  ? `Take out about ${amount(fromUnits(pays.base), 4)} ${symbol}`
                   : `Take out ${share}%`}
             </button>
             <p className="text-[14px] text-soft" aria-live="polite">
