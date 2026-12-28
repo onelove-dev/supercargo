@@ -12,7 +12,7 @@ On old merchant ships, the supercargo was the officer who travelled with the own
 
 [![Watch the one-minute demo](docs/demo.jpg)](https://supercargo-kohl.vercel.app/demo.mp4)
 
-[Watch the demo](https://supercargo-kohl.vercel.app/demo.mp4) (65 seconds, no sound). It was recorded on the live site with real testnet transactions. Only the waiting is sped up.
+[Watch the demo](https://supercargo-kohl.vercel.app/demo.mp4) (73 seconds, no sound). It was recorded on the live site with real testnet transactions. Only the waiting is sped up.
 
 It runs on Stellar testnet. The contracts are not audited. Do not use them with real money.
 
@@ -101,6 +101,9 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 | Strategy: First Watch, lends XLM             | [`CDBLQ74Q…A5YJAJ`](https://stellar.expert/explorer/testnet/contract/CDBLQ74QKGD7PV3EVGDD5ZTRKU2LJ5Q43DABOB6DUBLMSQ2G7QA5YJAJ)   |
 | A member joins with USDC                     | [`92a2880f…a43b6f`](https://stellar.expert/explorer/testnet/tx/92a2880f26dc5e0aa5ae6ba198f99129b473bc7278f60e5680e766ef7aa43b6f) |
 | A member leaves                              | [`fa59ad95…5f97f3`](https://stellar.expert/explorer/testnet/tx/fa59ad95f44472c751b06ca3bf2bc9a202e3f668ad7c3af3c856171dd05f97f3) |
+| The hosted agent rebalances                  | [`ce487bc1…d86d00`](https://stellar.expert/explorer/testnet/tx/ce487bc1357ab560e96279b9790842c72fad3e2219b236d438f2959898d86d00) |
+
+For the rebalance, we published a strategy with a weak opening plan, so the hosted agent had something to improve. Testnet rates have not yet moved enough to cause one by themselves.
 
 ## What is not finished
 
