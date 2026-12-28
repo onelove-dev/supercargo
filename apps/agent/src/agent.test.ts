@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { type Candidate, type Market, type Strategy, USDC, XLM } from "@supercargo/sdk";
 import { advise, shortlist } from "./advisor.ts";
-import { review } from "./steward.ts";
+import { draft } from "./builder.ts";
+import { chance, hurdle, review } from "./steward.ts";
 
 const plan = (ltvBps: number, apr: number): Candidate => ({
   plan: {
@@ -39,6 +40,8 @@ const market = (): Market => {
     quote: USDC.address,
     basePrice: 0.1,
     quotePrice: 1,
+    rate: 0.1,
+    exchanges: [],
     venues: [venue("A", 850_000), venue("B", 100_000)],
   };
 };
@@ -48,6 +51,8 @@ const strategy = (weightsBps: number[], lastRebalance = 0) =>
     asset: USDC.address,
     quote: null,
     venues: ["A", "B"],
+    exchanges: [],
+    trades: 0,
     limits: LEND,
     value: 100,
     supplied: weightsBps.map((w) => w / 100),
@@ -119,6 +124,59 @@ test("the model is asked only when moving is worth it and allowed", async () => 
   assert.equal(calls.length, 0);
   const move = await review(strategy([3_000, 7_000]), market(), now);
   assert.equal(move.action, "rebalance");
-  assert.equal(move.decision.evidence.by, "anthropic/claude-opus-5.6");
+  assert.equal(move.decision?.evidence.by, "anthropic/claude-opus-5.6");
   assert.equal(calls.length, 1);
+});
+
+const RECIPE = {
+  name: "Steady Tide",
+  asset: "USDC",
+  maxPoolPercent: 70,
+  maxBorrowPercent: 40,
+  minLiquidityPercent: 34,
+  maxLiquidityPercent: 500,
+  arbitrage: true,
+  feePercent: 90,
+};
+
+test("whatever the model drafts ends up inside the allowed ranges", async () => {
+  answer({ reply: "Here it is.", recipe: RECIPE });
+  const { recipe } = await draft([{ role: "user", content: "Some of everything" }], market());
+  assert.deepEqual(recipe, {
+    ...RECIPE,
+    maxBorrowPercent: 0,
+    minLiquidityPercent: 30,
+    maxLiquidityPercent: 80,
+    feePercent: 30,
+  });
+});
+
+test("the builder can answer without a recipe", async () => {
+  answer({ reply: "Which coin do you hold?", recipe: null });
+  const said = await draft([{ role: "user", content: "Hello" }], market());
+  assert.deepEqual(said, { reply: "Which coin do you hold?", recipe: null });
+});
+
+test("moving into liquidity has to earn back what trading costs", () => {
+  const lend = { weightsBps: [7_000, 3_000], liquidityBps: [0, 0], carry: null };
+  const mixed = { weightsBps: [5_000, 0], liquidityBps: [5_000, 0], carry: null };
+  assert.ok(hurdle(lend, mixed) > 10 * hurdle(lend, { ...lend, weightsBps: [3_000, 7_000] }));
+});
+
+test("arbitrage is only for strategies that allow it, and stays small", async () => {
+  const exchange = (address: string, base: number) => ({
+    address,
+    name: address,
+    base,
+    quote: 100_000,
+    fee: 0.003,
+    feeApr: 0,
+  });
+  // Seen from XLM. XLM costs more dollars on the first exchange.
+  const live = { ...market(), exchanges: [exchange("X", 800_000), exchange("Y", 1_000_000)] };
+  const trading = { minLiquidityBps: 0, maxLiquidityBps: 0, maxGapBps: 500, arbitrage: true };
+  const s = { ...strategy([7_000, 3_000]), exchanges: ["X", "Y"] };
+  assert.equal(await chance(s, live), null);
+  const found = await chance({ ...s, limits: { ...LEND, trading } }, live);
+  assert.ok(found && found.profit > 0 && found.amount <= 5.001);
 });

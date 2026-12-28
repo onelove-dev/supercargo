@@ -7,5 +7,6 @@ export * from "./decision.ts";
 export * from "./mainnet.ts";
 export * from "./market.ts";
 export * from "./optimise.ts";
+export * from "./recipes.ts";
 export * from "./risk.ts";
 export * from "./strategies.ts";

@@ -8,9 +8,12 @@ import {
   fromUnits,
   getHolding,
   getStrategy,
+  limitsOf,
   observe,
   otherAsset,
   perform,
+  STYLES,
+  type Style,
   supplyApr,
   type Terms,
   toUnits,
@@ -27,7 +30,8 @@ const HELP = `Usage: pnpm agent <command>
   observe                 Show live rates in every lending pool
   launch [options]        Publish a strategy and make the first deposit
       --name <text>       Name people will see
-      --style <style>     "lend", or "carry" to also borrow (default: carry)
+      --style <style>     "lend", "carry" to also borrow, "liquidity" to also provide it
+                          on exchanges, or "arbitrage" (default: carry)
       --asset <asset>     What people deposit, "usdc" or "xlm" (default: usdc)
       --bond <amount>     First deposit, in that asset (default: 20)
       --fee <percent>     Your share of profit, up to 30 (default: 10)
@@ -61,11 +65,11 @@ function chosenAsset() {
 }
 
 function terms(name: string, style = values.style): Terms {
-  if (style !== "lend" && style !== "carry") throw new Error(`Unknown style: ${style}`);
+  if (!style || !(style in STYLES)) throw new Error(`Unknown style: ${style}`);
   return {
     name,
     asset: chosenAsset().address,
-    limits: { maxWeightBps: 7_000, maxLtvBps: style === "carry" ? 4_000 : 0 },
+    limits: limitsOf(STYLES[style as Style]),
     creatorFeeBps: Math.round(Number(values.fee) * 100),
     minDeposit: 1,
     cooldown: 600,

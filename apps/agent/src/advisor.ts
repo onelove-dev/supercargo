@@ -6,14 +6,12 @@ import {
   MAX_NOTE_BYTES,
   type Market,
   type Plan,
+  priceGap,
   supplyApr,
   utilisation,
 } from "@supercargo/sdk";
 import { z } from "zod";
-
-const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "anthropic/claude-opus-5.6";
-const PATIENCE_MS = 45_000;
+import { ask, hasModel, modelName } from "./model.ts";
 
 export interface Pick {
   plan: Plan;
@@ -28,27 +26,22 @@ const Choice = z.object({
     .describe("Two or three plain sentences for the people whose money this is, under 500 letters"),
 });
 
-const Reply = z.object({
-  choices: z
-    .array(z.object({ finish_reason: z.string(), message: z.object({ content: z.string() }) }))
-    .min(1),
-});
-
-const SYSTEM = `You run a lending strategy on Stellar for other people's money.
+const SYSTEM = `You run a strategy on Stellar for other people's money. It lends, and may
+borrow or provide liquidity on exchanges if its rules say so.
 Code has already scored every plan the strategy's rules allow. Choose one from
 the list. Prefer the highest return, unless a plan with nearly the same return
 is clearly safer: less debt, less money in a pool that is close to fully lent
-out, or a smaller move from the current plan. In the note, say what the plan
+out, less exposure to another asset, or a smaller move from the current plan. In the note, say what the plan
 does and its main risk, using only the numbers given. Do not promise a return.`;
 
 /**
  * A short list with real alternatives, best first: the best plan for each kind of
- * loan, then the next best plans of any kind until the list is full.
+ * loan or liquidity, then the next best plans of any kind until the list is full.
  */
 export function shortlist(ranking: Candidate[], size = 6): Candidate[] {
   const seen = new Set<string>();
   const distinct = ranking.filter(({ plan }) => {
-    const shape = `${plan.carry?.borrowFrom}-${plan.carry?.lendTo}-${plan.carry?.ltvBps}`;
+    const shape = `${plan.liquidityBps}-${plan.carry?.borrowFrom}-${plan.carry?.lendTo}-${plan.carry?.ltvBps}`;
     if (seen.has(shape)) return false;
     seen.add(shape);
     return true;
@@ -63,6 +56,11 @@ function question(market: Market, limits: Limits, options: Candidate[], current:
     (v) =>
       `- ${v.name}: pays ${percent(supplyApr(v.base))}, has lent out ${percent(utilisation(v.base))}`,
   );
+  const exchanges = market.exchanges.map(
+    (x) =>
+      `- ${x.name}: price ${percent(priceGap(market, x))} from the reference, fees lately paid ${percent(x.feeApr)} a year`,
+  );
+  if (limits.trading) pools.push(...exchanges);
   const plans = options.map((c, i) => {
     const { level, reasons } = assessRisk(market, limits, c.plan);
     return `${i + 1}. ${explain(market, c)} Risk: ${level}. ${reasons.join(" ")}`;
@@ -82,42 +80,20 @@ export async function advise(
   ranking: Candidate[],
   current: Plan | null,
 ): Promise<Pick | null> {
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) return null;
-  const model = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
+  if (!hasModel()) return null;
   const options = shortlist(ranking);
   try {
-    const response = await fetch(ENDPOINT, {
-      method: "POST",
-      signal: AbortSignal.timeout(PATIENCE_MS),
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model,
-        max_tokens: 8_000,
-        // Code has done the maths already, so a little thought is enough.
-        reasoning: { effort: "low" },
-        provider: { require_parameters: true },
-        response_format: {
-          type: "json_schema",
-          json_schema: { name: "choice", strict: true, schema: z.toJSONSchema(Choice) },
-        },
-        messages: [
-          { role: "system", content: SYSTEM },
-          { role: "user", content: question(market, limits, options, current) },
-        ],
-      }),
-    });
-    if (!response.ok) throw new Error(`OpenRouter answered ${response.status}`);
-    const [first] = Reply.parse(await response.json()).choices;
-    if (first?.finish_reason !== "stop") throw new Error("the answer was cut short");
-    const choice = Choice.parse(JSON.parse(first.message.content));
+    const choice = await ask(Choice, [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: question(market, limits, options, current) },
+    ]);
     const chosen = options[choice.candidate - 1];
     if (!chosen) throw new Error("it picked a plan that is not on the list");
     if (Buffer.byteLength(choice.note) > MAX_NOTE_BYTES) throw new Error("its note is too long");
-    return { plan: chosen.plan, note: choice.note, by: model };
+    return { plan: chosen.plan, note: choice.note, by: modelName() };
   } catch (error) {
     console.warn(
-      `No usable answer from ${model}, using the optimiser: ${(error as Error).message}`,
+      `No usable answer from ${modelName()}, using the optimiser: ${(error as Error).message}`,
     );
     return null;
   }

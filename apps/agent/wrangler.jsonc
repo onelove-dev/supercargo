@@ -3,7 +3,14 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": false,
+  "workers_dev": true,
+  "vars": {
+    "SITES": "https://supercargo-kohl.vercel.app http://localhost:3000",
+    "CHATS_PER_DAY": "250"
+  },
+  "ratelimits": [
+    { "name": "PER_VISITOR", "namespace_id": "1001", "simple": { "limit": 8, "period": 60 } }
+  ],
   "triggers": { "crons": ["*/10 * * * *"] },
   "observability": { "enabled": true }
 }
