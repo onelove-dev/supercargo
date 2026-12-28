@@ -2,23 +2,30 @@
 
 import {
   AGENT,
+  type AssetInfo,
   afterFees,
+  assessRisk,
   buildPublish,
   decide,
   type Limits,
   type Market,
+  marketFor,
   observe,
+  otherAsset,
   send,
+  USDC,
   venueName,
+  XLM,
 } from "@supercargo/sdk";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { explainError } from "@/lib/errors";
 import { percent } from "@/lib/format";
 import { refreshLedger } from "@/lib/refresh";
-import { ConnectChoices } from "./account";
+import { ConnectChoices, TestMoney } from "./account";
 import { TestnetNote } from "./chrome";
 import { NameFlags } from "./flag";
+import { RiskLabel } from "./risk";
 import { useWallet } from "./wallet";
 
 const PROTOCOL_FEE_BPS = 200;
@@ -26,24 +33,26 @@ const PROTOCOL_FEE_BPS = 200;
 const STYLES = {
   lend: {
     title: "Lend only",
-    text: "Splits XLM between pools. Never borrows.",
+    text: () => "Splits the money between pools. Never borrows.",
     limits: { maxWeightBps: 7_000, maxLtvBps: 0 },
   },
   carry: {
     title: "Lend and carry",
-    text: "Also borrows USDC where it is cheap and lends it where it pays more. Higher return, more risk.",
+    text: (other: string) =>
+      `May also borrow ${other} where it is cheap and lend it where it pays more. More risk.`,
     limits: { maxWeightBps: 7_000, maxLtvBps: 4_000 },
   },
-} satisfies Record<string, { title: string; text: string; limits: Limits }>;
+} satisfies Record<string, { title: string; text: (other: string) => string; limits: Limits }>;
 
 type Style = keyof typeof STYLES;
 
-export function Publish({ market }: { market: Market }) {
-  const { signer, xlm, refresh } = useWallet();
+export function Publish({ market: live }: { market: Market }) {
+  const { signer, xlm, usdc, refresh } = useWallet();
   const router = useRouter();
   const [name, setName] = useState("");
   const [style, setStyle] = useState<Style>("lend");
-  const [bond, setBond] = useState("100");
+  const [asset, setAsset] = useState<AssetInfo>(USDC);
+  const [bond, setBond] = useState("20");
   const [fee, setFee] = useState(10);
   const [hosted, setHosted] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -51,6 +60,8 @@ export function Publish({ market }: { market: Market }) {
 
   const deposit = Number(bond);
   const { limits } = STYLES[style];
+  const market = useMemo(() => marketFor(live, { asset: asset.address }), [live, asset]);
+  const other = otherAsset(asset.address).symbol;
   const draft = useMemo(() => {
     try {
       return decide(market, limits, deposit > 0 ? deposit : 1);
@@ -64,7 +75,8 @@ export function Publish({ market }: { market: Market }) {
         protocolFeeBps: PROTOCOL_FEE_BPS,
       })
     : null;
-  const short = xlm !== null && deposit > xlm - 10;
+  const balance = asset === XLM ? xlm : usdc;
+  const short = balance !== null && deposit > balance - (asset === XLM ? 10 : 0);
   const ready = name.trim().length > 0 && deposit >= 1 && !short && draft !== null;
 
   const publish = async () => {
@@ -73,9 +85,14 @@ export function Publish({ market }: { market: Market }) {
     setError(null);
     try {
       // Decide on rates from this moment, not from when the page was opened.
-      const decision = decide(await observe(), limits, deposit);
+      const decision = decide(
+        marketFor(await observe(), { asset: asset.address }),
+        limits,
+        deposit,
+      );
       const terms = {
         name: name.trim(),
+        asset: asset.address,
         limits,
         creatorFeeBps: fee * 100,
         minDeposit: 1,
@@ -125,6 +142,21 @@ export function Publish({ market }: { market: Market }) {
             onChange={(e) => setName(e.target.value)}
           />
         </div>
+        <fieldset className="grid gap-2.5 sm:grid-cols-2">
+          <legend className="mb-2 font-semibold">What do people put in?</legend>
+          {[USDC, XLM].map((a) => (
+            <label key={a.symbol} className={choice}>
+              <input
+                type="radio"
+                name="asset"
+                className="mt-1 size-4 accent-signal"
+                checked={asset === a}
+                onChange={() => setAsset(a)}
+              />
+              <b className="font-semibold">{a.symbol}</b>
+            </label>
+          ))}
+        </fieldset>
         <fieldset className="grid gap-2.5">
           <legend className="mb-2 font-semibold">What may it do?</legend>
           {(Object.keys(STYLES) as Style[]).map((key) => (
@@ -138,7 +170,7 @@ export function Publish({ market }: { market: Market }) {
               />
               <span>
                 <b className="font-semibold">{STYLES[key].title}</b>
-                <span className="block text-[15px] text-soft">{STYLES[key].text}</span>
+                <span className="block text-[15px] text-soft">{STYLES[key].text(other)}</span>
               </span>
             </label>
           ))}
@@ -146,7 +178,7 @@ export function Publish({ market }: { market: Market }) {
         <div className="grid gap-6 sm:grid-cols-2">
           <div className="grid content-start gap-2">
             <label htmlFor="bond" className="font-semibold">
-              Your first deposit, in XLM
+              Your first deposit, in {asset.symbol}
             </label>
             <input
               id="bond"
@@ -160,6 +192,7 @@ export function Publish({ market }: { market: Market }) {
                 ? "That is more than this account can spare."
                 : "It stays in while the strategy is open and other members hold shares."}
             </p>
+            {short && <TestMoney asset={asset} />}
           </div>
           <div className="grid content-start gap-2">
             <label htmlFor="fee" className="flex justify-between font-semibold">
@@ -211,7 +244,7 @@ export function Publish({ market }: { market: Market }) {
         </fieldset>
         {signer ? (
           <button type="submit" className="button min-h-12" disabled={!ready || busy}>
-            {busy ? "Publishing…" : `Publish and put in ${bond || 0} XLM`}
+            {busy ? "Publishing…" : `Publish and put in ${bond || 0} ${asset.symbol}`}
           </button>
         ) : (
           <ConnectChoices />
@@ -233,6 +266,9 @@ export function Publish({ market }: { market: Market }) {
               <dt className="text-[14px] text-soft">Members would earn, a year, after fees</dt>
               <dd className="text-[34px] font-bold tracking-tight tabular-nums">{percent(net)}</dd>
             </dl>
+            <div className="mt-3">
+              <RiskLabel risk={assessRisk(market, limits, draft.plan)} />
+            </div>
             <h3 className="mt-6 text-[17px]">Opening plan</h3>
             <ul className="mt-2 grid gap-1.5 text-[15px]">
               {draft.plan.weightsBps.map((w, i) => (
@@ -243,7 +279,7 @@ export function Publish({ market }: { market: Market }) {
               ))}
               {draft.plan.carry && (
                 <li className="flex justify-between">
-                  <span>Borrow USDC against it</span>
+                  <span>Borrow {other} against it</span>
                   <span className="tabular-nums">{draft.plan.carry.ltvBps / 100}%</span>
                 </li>
               )}

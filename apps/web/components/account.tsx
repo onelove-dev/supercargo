@@ -1,6 +1,6 @@
 "use client";
 
-import { explorerUrl } from "@supercargo/sdk";
+import { type AssetInfo, explorerUrl, USDC, XLM } from "@supercargo/sdk";
 import { amount, shorten } from "@/lib/format";
 import { useWallet } from "./wallet";
 
@@ -16,7 +16,7 @@ export function ConnectChoices() {
         Connect a Stellar wallet
       </button>
       <p className="text-[14px] text-soft">
-        The test account lives in this browser and comes with 10,000 free test XLM.
+        The test account lives in this browser and comes with free test USDC and XLM.
       </p>
       {error && (
         <p role="alert" className="text-[14px] text-alarm">
@@ -27,15 +27,31 @@ export function ConnectChoices() {
   );
 }
 
+/** Free test money. USDC comes from swapping some of the free test XLM. */
+export function TestMoney({ asset }: { asset: AssetInfo }) {
+  const { addTestXlm, addTestUsdc, xlm, busy } = useWallet();
+  const swap = asset === USDC && xlm !== 0;
+  return (
+    <button
+      type="button"
+      className="button-quiet"
+      onClick={swap ? addTestUsdc : addTestXlm}
+      disabled={busy}
+    >
+      {busy ? "One moment…" : swap ? "Swap 500 test XLM for USDC" : "Get free test XLM"}
+    </button>
+  );
+}
+
 export function AccountMenu() {
   const wallet = useWallet();
-  const { signer, kind, xlm, usdc, busy } = wallet;
+  const { signer, kind, xlm, usdc } = wallet;
   return (
     <details className="group relative">
       <summary className="button-quiet list-none px-4 [&::-webkit-details-marker]:hidden">
         {signer ? (
           <>
-            <span className="tabular-nums">{xlm === null ? "…" : amount(xlm, 0)} XLM</span>
+            <span className="tabular-nums">{usdc === null ? "…" : amount(usdc, 0)} USDC</span>
             <span className="hidden font-normal text-soft sm:inline">
               {shorten(signer.publicKey)}
             </span>
@@ -61,15 +77,16 @@ export function AccountMenu() {
               </a>
             </div>
             <dl className="grid grid-cols-2 gap-y-1 tabular-nums">
+              <dt className="text-soft">USDC</dt>
+              <dd className="text-right">{usdc === null ? "…" : amount(usdc)}</dd>
               <dt className="text-soft">XLM</dt>
               <dd className="text-right">{xlm === null ? "…" : amount(xlm)}</dd>
-              <dt className="text-soft">USDC</dt>
-              <dd className="text-right">{usdc === null ? "…" : amount(usdc, 4)}</dd>
             </dl>
-            {xlm === 0 && (
-              <button type="button" className="button" onClick={wallet.addTestXlm} disabled={busy}>
-                Get free test XLM
-              </button>
+            <TestMoney asset={xlm === 0 ? XLM : USDC} />
+            {wallet.error && (
+              <p role="alert" className="text-[14px] text-alarm">
+                {wallet.error}
+              </p>
             )}
             <button type="button" className="button-quiet" onClick={wallet.disconnect}>
               Disconnect

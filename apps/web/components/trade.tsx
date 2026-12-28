@@ -2,6 +2,8 @@
 
 import {
   AGENT,
+  type AssetInfo,
+  assetInfo,
   buildClaim,
   buildExit,
   buildJoin,
@@ -13,6 +15,7 @@ import {
   getStrategy,
   type Holding,
   hasTrustline,
+  otherAsset,
   type Strategy,
   send,
   toUnits,
@@ -24,7 +27,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { explainError } from "@/lib/errors";
 import { amount, percent, signed } from "@/lib/format";
 import { refreshLedger } from "@/lib/refresh";
-import { ConnectChoices } from "./account";
+import { ConnectChoices, TestMoney } from "./account";
 import { useWallet } from "./wallet";
 
 type Tab = "join" | "leave";
@@ -33,16 +36,25 @@ interface Done {
   hash: string;
 }
 
-/** Fees on Stellar are tiny, but an account must keep a small reserve. */
+/** XLM to leave behind: fees are tiny, but an account must keep a small reserve. */
 const KEEP = 5;
+
+interface Owed {
+  asset: AssetInfo;
+  amount: number;
+  needsTrustline: boolean;
+}
 
 export function Trade({ strategy: initial }: { strategy: Strategy }) {
   const wallet = useWallet();
   const router = useRouter();
-  const { signer, xlm } = wallet;
+  const { signer } = wallet;
+  const asset = assetInfo(initial.asset);
+  const { symbol } = asset;
+  const balance = asset === XLM ? wallet.xlm : wallet.usdc;
   const [strategy, setStrategy] = useState(initial);
   const [holding, setHolding] = useState<Holding | null>(null);
-  const [owed, setOwed] = useState({ who: "", xlm: 0, usdc: 0, needsUsdcTrustline: false });
+  const [owed, setOwed] = useState<{ who: string; items: Owed[] }>({ who: "", items: [] });
   const [tab, setTab] = useState<Tab>("join");
   const [deposit, setDeposit] = useState("");
   const [share, setShare] = useState(100);
@@ -55,18 +67,14 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
     setStrategy(fresh);
     if (!signer) return setHolding(null);
     const me = signer.publicKey;
-    const [h, x, u] = await Promise.all([
-      getHolding(fresh, me),
-      getOwed(fresh.id, me, XLM.address),
-      getOwed(fresh.id, me, USDC.address),
-    ]);
+    const readOwed = async (asset: AssetInfo): Promise<Owed> => {
+      const amount = await getOwed(fresh.id, me, asset.address);
+      const needsTrustline = amount > 0n && !(await hasTrustline(me, asset));
+      return { asset, amount: fromUnits(amount), needsTrustline };
+    };
+    const [h, ...items] = await Promise.all([getHolding(fresh, me), readOwed(USDC), readOwed(XLM)]);
     setHolding(h);
-    setOwed({
-      who: me,
-      xlm: fromUnits(x),
-      usdc: fromUnits(u),
-      needsUsdcTrustline: u > 0n && !(await hasTrustline(me, USDC)),
-    });
+    setOwed({ who: me, items: items.filter((o) => o.amount > 0) });
   }, [initial.id, signer]);
 
   useEffect(() => {
@@ -83,7 +91,8 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
     try {
       setDone(await work());
       setDeposit("");
-      await Promise.all([load(), wallet.refresh(), refreshLedger()]);
+      // The money has moved. Failing to redraw the page is not worth an alarm.
+      await Promise.all([load(), wallet.refresh(), refreshLedger()]).catch(console.warn);
       router.refresh();
     } catch (e) {
       setError(explainError(e));
@@ -93,14 +102,14 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   };
 
   const value = Number(deposit);
-  const spendable = Math.max(0, Math.floor((xlm ?? 0) - KEEP));
+  const spendable = Math.max(0, Math.floor((balance ?? 0) - (asset === XLM ? KEEP : 0)));
   const problem =
     deposit === "" || !Number.isFinite(value)
       ? null
       : value < strategy.minDeposit
-        ? `The smallest deposit is ${strategy.minDeposit} XLM.`
-        : xlm !== null && value > spendable
-          ? `You can deposit up to ${amount(spendable, 0)} XLM.`
+        ? `The smallest deposit is ${strategy.minDeposit} ${symbol}.`
+        : balance !== null && value > spendable
+          ? `You can deposit up to ${amount(spendable, 0)} ${symbol}.`
           : null;
 
   const join = () =>
@@ -110,7 +119,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       const { hash } = await send(
         await buildJoin(fresh, signer.publicKey, toUnits(deposit), signer),
       );
-      return { hash, text: `You put in ${amount(value)} XLM. It is already earning.` };
+      return { hash, text: `You put in ${amount(value)} ${symbol}. It is already earning.` };
     });
 
   const leave = () =>
@@ -118,30 +127,24 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       if (!signer || !holding) throw new Error("Connect an account first.");
       const fresh = await getStrategy(strategy.id);
       const shares = share === 100 ? holding.sharesRaw : (holding.sharesRaw * BigInt(share)) / 100n;
-      const canReceiveUsdc =
-        fresh.quote !== USDC.address || (await hasTrustline(signer.publicKey, USDC));
+      const other = otherAsset(fresh.asset);
+      const canReceive = !fresh.quote || (await hasTrustline(signer.publicKey, other));
       const { hash, result } = await send(await buildExit(fresh, signer.publicKey, shares, signer));
-      const base = `You got back ${amount(fromUnits(result.base), 6)} XLM`;
+      const base = `You got back ${amount(fromUnits(result.base), 6)} ${symbol}`;
       if (result.quote === 0n) return { hash, text: `${base}.` };
-      const usdc = `${amount(fromUnits(result.quote), 6)} USDC`;
+      const profit = `${amount(fromUnits(result.quote), 6)} ${other.symbol}`;
       return {
         hash,
-        text: canReceiveUsdc
-          ? `${base} and ${usdc}.`
-          : `${base}. ${usdc} was set aside for you to collect.`,
+        text: canReceive
+          ? `${base} and ${profit}.`
+          : `${base}. ${profit} was set aside for you to collect.`,
       };
     });
 
-  const collect = (token: "xlm" | "usdc") =>
+  const collect = (asset: AssetInfo) =>
     act(async () => {
       if (!signer) throw new Error("Connect an account first.");
-      const asset = token === "xlm" ? XLM : USDC;
-      if (token === "usdc") {
-        await ensureTrustline(signer, asset);
-        setOwed((current) =>
-          current.who === signer.publicKey ? { ...current, needsUsdcTrustline: false } : current,
-        );
-      }
+      await ensureTrustline(signer, asset);
       const { hash, result } = await send(
         await buildClaim(strategy.id, signer.publicKey, asset.address, signer),
       );
@@ -157,10 +160,10 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
         <div className="bg-sea p-5 text-white">
           <div className="text-[14px] text-white/75">You have</div>
           <div className="text-[30px] font-bold leading-tight tracking-tight tabular-nums">
-            {amount(held.value, 4)} XLM
+            {amount(held.value, 4)} {symbol}
           </div>
           <div className="text-[15px] tabular-nums text-white/85">
-            {signed(held.value / held.paid - 1, 4)} on {amount(held.paid)} XLM
+            {signed(held.value / held.paid - 1, 4)} on {amount(held.paid)} {symbol}
           </div>
         </div>
       )}
@@ -195,15 +198,15 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
           >
             <div className="flex items-baseline justify-between">
               <label htmlFor={`${id}-deposit`} className="font-semibold">
-                Amount in XLM
+                Amount in {symbol}
               </label>
-              {xlm !== null && (
+              {balance !== null && (
                 <button
                   type="button"
                   className="text-[14px] text-signal underline underline-offset-2"
                   onClick={() => setDeposit(String(spendable))}
                 >
-                  You have {amount(xlm, 0)}
+                  You have {amount(balance, 0)}
                 </button>
               )}
             </div>
@@ -212,7 +215,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
               className="field text-[20px] tabular-nums"
               inputMode="decimal"
               autoComplete="off"
-              placeholder="100"
+              placeholder="10"
               value={deposit}
               onChange={(e) => {
                 const next = e.target.value.replace(",", ".");
@@ -220,16 +223,8 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
               }}
             />
             {problem && <p className="text-[14px] text-alarm">{problem}</p>}
-            {xlm === 0 && (
-              <button
-                type="button"
-                className="button-quiet"
-                onClick={wallet.addTestXlm}
-                disabled={wallet.busy}
-              >
-                Get free test XLM
-              </button>
-            )}
+            {balance !== null && balance < strategy.minDeposit && <TestMoney asset={asset} />}
+            {wallet.error && <p className="text-[14px] text-alarm">{wallet.error}</p>}
             <button
               type="submit"
               className="button min-h-12"
@@ -261,7 +256,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
             <button type="button" className="button min-h-12" onClick={leave} disabled={busy}>
               {busy
                 ? "Waiting for the network…"
-                : `Take out about ${amount((held.value * share) / 100, 2)} XLM`}
+                : `Take out about ${amount((held.value * share) / 100, 2)} ${symbol}`}
             </button>
             <p className="text-[14px] text-soft">
               If a pool has lent out nearly all its funds, you’ll need to wait for repayments.
@@ -278,25 +273,23 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
         )}
 
         {signer?.publicKey === owed.who &&
-          (["xlm", "usdc"] as const)
-            .filter((t) => owed[t] > 0)
-            .map((t) => (
-              <div key={t} className="mt-3">
-                <button
-                  type="button"
-                  className="button-quiet w-full"
-                  onClick={() => collect(t)}
-                  disabled={busy}
-                >
-                  Collect {amount(owed[t], 7)} {t.toUpperCase()} set aside for you
-                </button>
-                {t === "usdc" && owed.needsUsdcTrustline && (
-                  <p className="mt-2 text-[14px] text-soft">
-                    Your account will first be set up to hold USDC, which locks 0.5 XLM.
-                  </p>
-                )}
-              </div>
-            ))}
+          owed.items.map((o) => (
+            <div key={o.asset.symbol} className="mt-3">
+              <button
+                type="button"
+                className="button-quiet w-full"
+                onClick={() => collect(o.asset)}
+                disabled={busy}
+              >
+                Collect {amount(o.amount, 7)} {o.asset.symbol} set aside for you
+              </button>
+              {o.needsTrustline && (
+                <p className="mt-2 text-[14px] text-soft">
+                  Your account will first be set up to hold {o.asset.symbol}, which locks 0.5 XLM.
+                </p>
+              )}
+            </div>
+          ))}
 
         <div aria-live="polite">
           {error && <p className="mt-4 rounded-lg bg-[#fdeceb] p-3 text-[15px]">{error}</p>}

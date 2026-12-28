@@ -7,8 +7,10 @@ import { Decisions } from "@/components/decisions";
 import { NameFlags } from "@/components/flag";
 import { Allocation } from "@/components/plan";
 import { PriceChart } from "@/components/price-chart";
+import { RiskReasons } from "@/components/risk";
 import { Trade } from "@/components/trade";
 import { loadStrategy } from "@/lib/data";
+import { describe, symbolOf } from "@/lib/describe";
 import { amount, percent, shorten, signed } from "@/lib/format";
 
 export const revalidate = 20;
@@ -56,7 +58,7 @@ export default async function StrategyPage({ params }: Props) {
   const figures = [
     ["Yearly rate now, after fees", percent(s.apr)],
     ["Since launch", signed(s.sharePrice - 1)],
-    ["Holds", `${amount(s.value, 0)} XLM`],
+    ["Holds", `${amount(s.value, 0)} ${symbolOf(s)}`],
     ["Members", String(s.members)],
   ];
   const rules: [string, ReactNode][] = [
@@ -91,6 +93,7 @@ export default async function StrategyPage({ params }: Props) {
       <div className="min-w-0 lg:col-start-1">
         <NameFlags name={s.name} size={44} />
         <h1 className="mt-4 text-[38px] sm:text-[46px]">{s.name}</h1>
+        <p className="mt-2 text-[17px] text-soft">{describe(s)}</p>
         <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
           {figures.map(([label, value]) => (
             <div key={label} className="flex min-w-0 flex-col justify-between gap-1">
@@ -108,11 +111,14 @@ export default async function StrategyPage({ params }: Props) {
         <Section title="Where the money is">
           <Allocation strategy={s} />
         </Section>
+        <Section title="What could go wrong">
+          <RiskReasons risk={s.risk} />
+        </Section>
         <Section title="Growth of one share">
           <PriceChart history={s.history} />
         </Section>
         <Section title="Every move, and the reason for it">
-          <Decisions decisions={decisions} />
+          <Decisions decisions={decisions} limits={s.limits} />
         </Section>
         <Section title="Rules nobody can change">
           <dl className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">

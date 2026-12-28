@@ -3,7 +3,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { TestnetNote, Unreachable } from "@/components/chrome";
 import { NameFlags } from "@/components/flag";
+import { RiskLabel } from "@/components/risk";
 import { loadStrategies } from "@/lib/data";
+import { describe, dollarsFirst, symbolOf } from "@/lib/describe";
 import { amount, percent, signed } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Strategies" };
@@ -22,15 +24,18 @@ function Row({ s }: { s: Strategy }) {
           <NameFlags name={s.name} />
           <span>
             {s.name}
-            <span className="block text-[14px] font-normal text-soft">
-              {s.limits.maxLtvBps > 0 ? "Lends XLM, borrows some USDC" : "Lends XLM only"}
+            <span className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[14px] font-normal text-soft">
+              {describe(s)}
+              <RiskLabel risk={s.risk} />
             </span>
           </span>
         </Link>
       </td>
       <td className={`${CELL} font-semibold`}>{percent(s.apr)}</td>
       <td className={`${CELL} hidden sm:table-cell`}>{signed(s.sharePrice - 1)}</td>
-      <td className={`${CELL} hidden sm:table-cell`}>{amount(s.value, 0)} XLM</td>
+      <td className={`${CELL} hidden sm:table-cell`}>
+        {amount(s.value, 0)} {symbolOf(s)}
+      </td>
       <td className={`${CELL} hidden md:table-cell`}>{s.members}</td>
       <td className={`${CELL} hidden md:table-cell`}>{s.creatorFeeBps / 100}%</td>
     </tr>
@@ -40,8 +45,8 @@ function Row({ s }: { s: Strategy }) {
 export default async function Strategies() {
   const strategies = await loadStrategies();
   if (!strategies) return <Unreachable />;
-  const open = strategies.filter((s) => s.open);
-  const total = open.reduce((sum, s) => sum + s.value, 0);
+  const open = strategies.filter((s) => s.open).sort(dollarsFirst);
+  const total = open.reduce((sum, s) => sum + s.valueUsd, 0);
   const head = "px-4 py-3 text-right font-medium";
   return (
     <>
@@ -49,8 +54,8 @@ export default async function Strategies() {
         <div>
           <h1 className="text-[38px] sm:text-[46px]">Strategies</h1>
           <p className="mt-3 max-w-[56ch] text-[17px] text-soft">
-            {open.length} open, looking after {amount(total, 0)} XLM. Pick a strategy to put XLM to
-            work. Withdrawals depend on funds available in the pools.
+            {open.length} open, looking after ${amount(total, 0)} of test money. Pick one to put
+            USDC or XLM to work. Withdrawals depend on funds available in the pools.
           </p>
         </div>
         <Link href="/app/new" className="button-quiet">

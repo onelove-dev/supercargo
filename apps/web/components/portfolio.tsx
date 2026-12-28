@@ -3,6 +3,7 @@
 import { getHolding, type Holding, type Strategy } from "@supercargo/sdk";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { symbolOf } from "@/lib/describe";
 import { explainError } from "@/lib/errors";
 import { amount, percent, signed } from "@/lib/format";
 import { ConnectChoices } from "./account";
@@ -32,8 +33,8 @@ export function Portfolio({ strategies }: { strategies: Strategy[] }) {
     };
   }, [who, strategies]);
 
-  const value = rows?.reduce((sum, r) => sum + r.holding.value, 0) ?? 0;
-  const paid = rows?.reduce((sum, r) => sum + r.holding.paid, 0) ?? 0;
+  const price = (s: Strategy) => (s.value > 0 ? s.valueUsd / s.value : 0);
+  const value = rows?.reduce((sum, r) => sum + r.holding.value * price(r.strategy), 0) ?? 0;
   return (
     <>
       <h1 className="text-[38px] sm:text-[46px]">Your money</h1>
@@ -49,7 +50,7 @@ export function Portfolio({ strategies }: { strategies: Strategy[] }) {
       ) : rows.length === 0 ? (
         <div className="panel mt-8 p-8">
           <h2 className="text-[22px]">You have not joined a strategy yet</h2>
-          <p className="mt-2 mb-5 text-soft">Start with any amount from 1 XLM.</p>
+          <p className="mt-2 mb-5 text-soft">Start with any amount from 1 USDC.</p>
           <Link href="/app" className="button">
             See the strategies
           </Link>
@@ -57,11 +58,10 @@ export function Portfolio({ strategies }: { strategies: Strategy[] }) {
       ) : (
         <>
           <p className="mt-4 text-[40px] font-bold leading-tight tracking-tight tabular-nums">
-            {amount(value, 4)} XLM
+            ${amount(value, 2)}
           </p>
-          <p className="text-soft tabular-nums">
-            {signed(value / paid - 1, 4)} on the {amount(paid)} XLM you put in, before fees on
-            profit
+          <p className="text-soft">
+            Of test money, at today’s test prices. Returns below are before fees on profit.
           </p>
           <ul className="panel mt-8 divide-y divide-line">
             {rows.map(({ strategy: s, holding: h }) => (
@@ -78,7 +78,9 @@ export function Portfolio({ strategies }: { strategies: Strategy[] }) {
                 </Link>
                 <span className="text-soft tabular-nums">{percent(s.apr)} a year now</span>
                 <span className="ml-auto text-right tabular-nums">
-                  <b className="font-semibold">{amount(h.value, 4)} XLM</b>
+                  <b className="font-semibold">
+                    {amount(h.value, 4)} {symbolOf(s)}
+                  </b>
                   <span className="ml-3 text-soft">{signed(h.value / h.paid - 1, 4)}</span>
                 </span>
               </li>

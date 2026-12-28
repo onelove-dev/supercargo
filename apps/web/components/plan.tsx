@@ -1,4 +1,5 @@
-import { type Strategy, venueName } from "@supercargo/sdk";
+import { otherAsset, type Strategy, venueName } from "@supercargo/sdk";
+import { symbolOf } from "@/lib/describe";
 import { amount } from "@/lib/format";
 
 const FILLS = ["#1c4fd8", "#d98a00", "#0a8f74", "#7340d0"];
@@ -16,6 +17,8 @@ export function Allocation({ strategy }: { strategy: Strategy }) {
   ].filter((p) => p.value > 0.005);
   const total = parts.reduce((sum, p) => sum + p.value, 0);
   const { carry } = plan;
+  const base = symbolOf(strategy);
+  const quote = otherAsset(strategy.asset).symbol;
   return (
     <div>
       <div className="flex h-9 gap-[2px]" aria-hidden>
@@ -32,7 +35,9 @@ export function Allocation({ strategy }: { strategy: Strategy }) {
           <li key={p.name} className="flex items-baseline gap-2.5">
             <span className="size-3 rounded-[3px]" style={{ background: p.fill }} />
             <span>{p.name}</span>
-            <span className="ml-auto tabular-nums">{amount(p.value)} XLM</span>
+            <span className="ml-auto tabular-nums">
+              {amount(p.value)} {base}
+            </span>
             <span className="w-14 text-right tabular-nums text-soft">
               {Math.round((p.value / total) * 100)}%
             </span>
@@ -41,10 +46,15 @@ export function Allocation({ strategy }: { strategy: Strategy }) {
       </ul>
       {carry && (
         <p className="mt-4 border-t border-line pt-4 text-[15px] text-soft">
-          Against the XLM in {venueName(venues[carry.borrowFrom] ?? "")}, it borrowed{" "}
-          <b className="font-semibold text-ink">{amount(debt)} USDC</b> and lent{" "}
-          <b className="font-semibold text-ink">{amount(lent)} USDC</b> in{" "}
-          {venueName(venues[carry.lendTo] ?? "")}, where it earns more than the loan costs.
+          Against the {base} in {venueName(venues[carry.borrowFrom] ?? "")}, it borrowed{" "}
+          <b className="font-semibold text-ink">
+            {amount(debt)} {quote}
+          </b>{" "}
+          and lent{" "}
+          <b className="font-semibold text-ink">
+            {amount(lent)} {quote}
+          </b>{" "}
+          in {venueName(venues[carry.lendTo] ?? "")}, where it earns more than the loan costs.
         </p>
       )}
     </div>

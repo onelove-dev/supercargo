@@ -5,6 +5,7 @@ import {
   fromUnits,
   fundTestAccount,
   getBalance,
+  getTestUsdc,
   keypairSigner,
   NETWORK,
   type Signer,
@@ -34,6 +35,7 @@ interface Wallet {
   connect: () => Promise<void>;
   useTestAccount: () => Promise<void>;
   addTestXlm: () => Promise<void>;
+  addTestUsdc: () => Promise<void>;
   disconnect: () => void;
   refresh: () => Promise<void>;
 }
@@ -143,6 +145,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         if ((await getBalance(XLM.address, s.publicKey)) === 0n) {
           await fundTestAccount(s.publicKey);
         }
+        if ((await getBalance(USDC.address, s.publicKey)) === 0n) {
+          // XLM is enough to start with, so a failed swap must not get in the way.
+          await getTestUsdc(s).catch((e) => console.warn("No test USDC:", e));
+        }
         setSigner(s);
         setKind("test");
         localStorage.setItem(KIND, "test");
@@ -157,6 +163,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         await refresh();
       }),
     [attempt, who, refresh],
+  );
+
+  const addTestUsdc = useCallback(
+    () =>
+      attempt(async () => {
+        if (signer) await getTestUsdc(signer);
+        await refresh();
+      }),
+    [attempt, signer, refresh],
   );
 
   const disconnect = useCallback(() => {
@@ -178,6 +193,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       connect,
       useTestAccount,
       addTestXlm,
+      addTestUsdc,
       disconnect,
       refresh,
     }),
@@ -191,6 +207,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       connect,
       useTestAccount,
       addTestXlm,
+      addTestUsdc,
       disconnect,
       refresh,
     ],

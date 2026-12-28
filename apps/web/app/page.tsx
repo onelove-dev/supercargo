@@ -1,17 +1,13 @@
-import {
-  borrowApr,
-  getDecision,
-  type LoggedDecision,
-  type Market,
-  type Strategy,
-  supplyApr,
-} from "@supercargo/sdk";
+import { getDecision, type LoggedDecision, type Strategy } from "@supercargo/sdk";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Footer, TestnetNote } from "@/components/chrome";
 import { Decisions } from "@/components/decisions";
 import { FlagLine, Logo, NameFlags } from "@/components/flag";
-import { loadMarket, loadStrategies } from "@/lib/data";
+import { Mainnet } from "@/components/mainnet";
+import { RiskLabel } from "@/components/risk";
+import { loadMainnet, loadStrategies } from "@/lib/data";
+import { dollarsFirst, symbolOf } from "@/lib/describe";
 import { amount, percent } from "@/lib/format";
 
 export const revalidate = 60;
@@ -48,11 +44,12 @@ function Hero() {
       <Header />
       <div className="shell pt-10 pb-8 sm:pt-14 sm:pb-6">
         <h1 className="max-w-[24ch] text-[42px] sm:text-[60px] lg:text-[80px]">
-          An agent earns on your XLM. It can never withdraw it.
+          An agent earns on your dollars. It can never withdraw them.
         </h1>
         <p className="mt-6 max-w-[54ch] text-[18px] text-white/85 sm:text-[20px]">
-          Join a strategy and an agent lends your money across pools as rates change. You can see
-          why it moves your money and withdraw when the pools have funds available.
+          Put in USDC and an agent lends it across Stellar’s lending pools, moving it as rates
+          change. You see the reason for every move, and withdraw when the pools have funds
+          available.
         </p>
         <div className="mt-9 flex flex-wrap gap-3">
           <Link href="/app" className="button-sun">
@@ -67,39 +64,6 @@ function Hero() {
         </div>
       </div>
       <FlagLine />
-    </div>
-  );
-}
-
-/** The same coin earns different rates in different pools. */
-function Rates({ market }: { market: Market }) {
-  const rows = market.venues.flatMap((v) => [
-    { label: `Lend XLM in ${v.name}`, rate: supplyApr(v.base), fill: "bg-signal" },
-    { label: `Lend USDC in ${v.name}`, rate: supplyApr(v.quote), fill: "bg-signal" },
-    { label: `Borrow USDC in ${v.name}`, rate: borrowApr(v.quote), fill: "bg-alarm" },
-  ]);
-  rows.sort((a, b) => b.rate - a.rate);
-  const top = rows[0]?.rate ?? 1;
-  return (
-    <div className="panel p-5 sm:p-7">
-      <h3 className="text-[19px]">What the pools pay and charge right now</h3>
-      <ul className="mt-5 grid gap-4">
-        {rows.map((r) => (
-          <li key={r.label}>
-            <div className="flex justify-between gap-4 text-[15px]">
-              <span>{r.label}</span>
-              <span className="font-semibold tabular-nums">{percent(r.rate)}</span>
-            </div>
-            <div className="mt-1.5 h-2.5 rounded-sm bg-wash">
-              <div
-                className={`h-full rounded-sm ${r.fill}`}
-                style={{ width: `${Math.max(1, (r.rate / top) * 100)}%` }}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
-      <TestnetNote className="mt-5" />
     </div>
   );
 }
@@ -188,7 +152,7 @@ function Orders() {
   );
 }
 
-/** What happens to 100 XLM of profit. */
+/** What happens to 100 USDC of profit. */
 function Fees() {
   const parts = [
     { who: "You", part: 88, look: "bg-sea text-white" },
@@ -213,12 +177,12 @@ function Fees() {
           <li key={p.who} className="flex items-center gap-3">
             <span className={`size-3.5 rounded-[3px] ${p.look}`} />
             {p.who}
-            <span className="ml-auto font-semibold tabular-nums">{p.part} XLM</span>
+            <span className="ml-auto font-semibold tabular-nums">{p.part} USDC</span>
           </li>
         ))}
       </ul>
       <p className="mt-4 text-[14px] text-soft">
-        For 100 XLM of profit in a strategy whose creator takes 10%. Creators choose their cut, up
+        For 100 USDC of profit in a strategy whose creator takes 10%. Creators choose their cut, up
         to 30%.
       </p>
     </div>
@@ -249,14 +213,19 @@ function Picks({ strategies }: { strategies: Strategy[] }) {
               </h3>
               <p className="mt-2 text-[15px] text-soft">
                 {s.limits.maxLtvBps > 0
-                  ? "Lends XLM in two pools. Also borrows a little USDC where it is cheap and lends it where it pays more."
-                  : "Lends XLM in two pools and never borrows. The simplest way to start."}
+                  ? `Lends ${symbolOf(s)} in two pools. May also borrow against it when that earns more than the loan costs.`
+                  : `Lends ${symbolOf(s)} in two pools and never borrows. The simplest way to start.`}
               </p>
+              <div className="mt-3">
+                <RiskLabel risk={s.risk} />
+              </div>
               <dl className="mt-auto grid grid-cols-2 pt-6">
                 <dt className="text-[14px] text-soft">Yearly rate now</dt>
                 <dt className="text-[14px] text-soft">Holds</dt>
                 <dd className="text-[22px] font-bold tabular-nums">{percent(s.apr)}</dd>
-                <dd className="text-[22px] font-bold tabular-nums">{amount(s.value, 0)} XLM</dd>
+                <dd className="text-[22px] font-bold tabular-nums">
+                  {amount(s.value, 0)} {symbolOf(s)}
+                </dd>
               </dl>
             </li>
           ))}
@@ -273,7 +242,7 @@ const QUESTIONS = [
     "Yes. Lending pools can fail, and a strategy that borrows can lose on a loan that costs more than it earns. The rules cap how much can go wrong, but they cannot remove the risk. A strategy that only lends carries less of it.",
   ],
   [
-    "Who holds my XLM?",
+    "Who holds my money?",
     "The strategy’s contract, and through it the lending pools it uses. Supercargo does not hold it, and neither does the agent or the creator.",
   ],
   [
@@ -291,11 +260,11 @@ const QUESTIONS = [
 ];
 
 export default async function Home() {
-  const [strategies, market] = await Promise.all([loadStrategies(), loadMarket()]);
-  const open = strategies?.filter((s) => s.open).slice(0, 3) ?? [];
+  const [strategies, mainnet] = await Promise.all([loadStrategies(), loadMainnet()]);
+  const open = (strategies?.filter((s) => s.open) ?? []).sort(dollarsFirst).slice(0, 3);
   const featured = open[0];
   const decision: LoggedDecision | null = featured
-    ? await getDecision(featured.id, featured.decisions - 1).catch(() => null)
+    ? await getDecision(featured, featured.decisions - 1).catch(() => null)
     : null;
   return (
     <div className="flex min-h-dvh flex-col">
@@ -307,7 +276,7 @@ export default async function Home() {
           text={
             <>
               <p>
-                The same XLM earns different amounts in different pools, and the best one keeps
+                The same dollar earns different amounts in different pools, and the best one keeps
                 changing. Keeping up by hand means watching charts and paying fees for moves that
                 turn out not to matter.
               </p>
@@ -318,8 +287,8 @@ export default async function Home() {
             </>
           }
         >
-          {market ? (
-            <Rates market={market} />
+          {mainnet ? (
+            <Mainnet market={mainnet} />
           ) : (
             <p className="panel p-7 text-soft">Live rates are not available right now.</p>
           )}
@@ -332,8 +301,9 @@ export default async function Home() {
             text={
               <>
                 <p>
-                  The operator records the reason and the rates it used. The contract stores them
-                  without checking the rates against the pools.
+                  The agent writes down why, and what it expects to earn. In the same transaction
+                  the contract reads every pool for itself and stores what it saw, so the agent
+                  cannot make up the numbers.
                 </p>
                 <p>
                   Press the button to run the decision again in your own browser and see if you get
@@ -347,7 +317,7 @@ export default async function Home() {
                 <NameFlags name={featured.name} />
                 {featured.name}
               </div>
-              <Decisions decisions={[decision]} />
+              <Decisions decisions={[decision]} limits={featured.limits} />
             </div>
           </Split>
         )}
@@ -392,11 +362,11 @@ export default async function Home() {
             <figure className="rounded-xl bg-ink p-6 text-white sm:p-8">
               <blockquote className="grid gap-5 text-[17px]">
                 <p className="ml-auto max-w-[34ch] rounded-lg bg-white/12 px-4 py-3">
-                  Find me a strategy that never borrows and put 50 XLM in it.
+                  Find me a strategy that never borrows and put 20 USDC in it.
                 </p>
                 <p className="max-w-[40ch]">
-                  Harbour Lending only lends, and its creator takes 5% of profit. I have prepared a
-                  50 XLM deposit. Sign it and you are in.
+                  Harbour Dollars only lends, and its creator takes 5% of profit. I have prepared a
+                  20 USDC deposit. Sign it and you are in.
                 </p>
               </blockquote>
               <figcaption className="mt-6 border-t border-white/20 pt-4 text-[14px] text-white/70">
@@ -428,9 +398,9 @@ export default async function Home() {
           </div>
           <div className="mt-12 flex flex-wrap items-center gap-x-8 gap-y-4">
             <Link href="/app" className="button min-h-12">
-              Try it with free test XLM
+              Try it with free test dollars
             </Link>
-            <p className="text-soft">No wallet needed. It takes about 20 seconds.</p>
+            <p className="text-soft">No wallet needed. It takes about 30 seconds.</p>
           </div>
         </section>
       </main>

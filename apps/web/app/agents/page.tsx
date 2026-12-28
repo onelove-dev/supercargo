@@ -12,20 +12,20 @@ export const metadata: Metadata = {
 
 const ASK = [
   "Which strategy has the best record, and what could go wrong with it?",
-  "Put 50 XLM from my account into the one that never borrows.",
-  "Check the last three decisions of Northbound Carry. Do they hold up?",
-  "Draft a lending strategy for 500 XLM and publish it with a 10% fee.",
+  "Put 20 USDC from my account into the one that never borrows.",
+  "Check the last three decisions of Northbound Dollars. Do they hold up?",
+  "Draft a lending strategy for 50 USDC and publish it with a 10% fee.",
 ];
 
 const TOOLS = [
   ["get_market", "Live lending and borrowing rates in every pool"],
   ["list_strategies", "All strategies with their return, value and fees"],
   ["get_strategy", "One strategy: its rules, its money and its latest decisions"],
-  ["check_decision", "Run a past decision again from the data stored with it"],
+  ["check_decision", "Run a past decision again on the figures the contract recorded"],
   ["get_portfolio", "What an account holds and what it paid"],
   ["propose_strategy", "The best plan for the market right now"],
   ["publish_strategy", "Publish a strategy others can join"],
-  ["join_strategy", "Put XLM in"],
+  ["join_strategy", "Put USDC or XLM in"],
   ["exit_strategy", "Take money out"],
   ["submit_transaction", "Send a transaction you have signed"],
 ];
@@ -93,13 +93,13 @@ export default async function Agents() {
             <h2 className="text-[30px]">Let it act alone</h2>
             <p className="mt-4 max-w-[52ch] text-soft">
               Run the server on your own machine with a key made for the job. Your AI can then join,
-              leave and publish without asking, up to a limit you set for each call. Put in only
-              what you are happy to let it manage.
+              leave and publish without asking, up to a dollar limit you set for each call. Put in
+              only what you are happy to let it manage.
             </p>
           </div>
           <CopyBlock
             label="From a copy of the repository"
-            text={"MCP_SECRET=S... MAX_SPEND_XLM=100 \\\n  pnpm --filter @supercargo/mcp start"}
+            text={"MCP_SECRET=S... MAX_SPEND_USD=20 \\\n  pnpm --filter @supercargo/mcp start"}
           />
         </section>
         <section>
