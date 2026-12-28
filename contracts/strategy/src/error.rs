@@ -36,4 +36,10 @@ pub enum Error {
     NothingToClaim = 15,
     /// The strategy has no value left to price shares against.
     NoValue = 16,
+    /// The markets and the reference price do not agree, so it does not trade.
+    PriceDisputed = 17,
+    /// The mandate does not allow this trade.
+    TradeNotAllowed = 18,
+    /// The arbitrage would not have ended with more than it started with.
+    NoProfit = 19,
 }

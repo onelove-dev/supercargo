@@ -1,5 +1,5 @@
 use soroban_sdk::{contracttype, Address, Env, Vec};
-use supercargo_interfaces::strategy::{Checkpoint, LogEntry, Mandate, Member, Plan, Terms};
+use supercargo_interfaces::strategy::{Checkpoint, LogEntry, Mandate, Member, Plan, Terms, Trade};
 
 const DAY: u32 = 17_280;
 const EXTEND_TO: u32 = 120 * DAY;
@@ -18,6 +18,8 @@ pub struct State {
     pub total_shares: i128,
     /// Shares the creator must keep while the strategy is open.
     pub bond: i128,
+    pub trades: u32,
+    pub trade_profit: i128,
 }
 
 #[contracttype]
@@ -26,6 +28,7 @@ enum Key {
     Terms,
     State,
     History,
+    Trades,
     Member(Address),
     Log(u32),
     /// Tokens set aside for someone: (owner, token).
@@ -125,6 +128,15 @@ pub fn history(e: &Env) -> Vec<Checkpoint> {
 
 pub fn set_history(e: &Env, v: &Vec<Checkpoint>) {
     put(e, &Key::History, v);
+}
+
+pub fn trades(e: &Env) -> Vec<Trade> {
+    let stored = e.storage().persistent().get(&Key::Trades);
+    stored.unwrap_or_else(|| Vec::new(e))
+}
+
+pub fn set_trades(e: &Env, v: &Vec<Trade>) {
+    put(e, &Key::Trades, v);
 }
 
 fn put<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(e: &Env, key: &Key, v: &V) {

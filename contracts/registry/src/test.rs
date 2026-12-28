@@ -1,11 +1,12 @@
 extern crate std;
 
 use soroban_sdk::{
+    symbol_short,
     testutils::Address as _,
     token::{StellarAssetClient, TokenClient},
-    vec, Address, Bytes, BytesN, Env, String,
+    vec, Address, Bytes, BytesN, Env, String, Vec,
 };
-use supercargo_interfaces::strategy::{CarryPlan, Mandate, Memo, Plan};
+use supercargo_interfaces::strategy::{CarryPlan, Feed, Mandate, Memo, Plan};
 use supercargo_mock_pool::MockPool;
 
 use crate::{Error, Registry, RegistryClient, Settings};
@@ -49,7 +50,17 @@ impl World<'_> {
             (
                 settings.clone(),
                 vec![&e, pool.clone()],
-                vec![&e, asset.clone()],
+                Vec::<Address>::new(&e),
+                vec![
+                    &e,
+                    (
+                        asset.clone(),
+                        Feed {
+                            oracle: pool.clone(),
+                            symbol: symbol_short!("XLM"),
+                        },
+                    ),
+                ],
             ),
         );
         World {
@@ -68,6 +79,11 @@ impl World<'_> {
             asset: self.asset.clone(),
             quote: None,
             venues: vec![&self.e, self.pool.clone()],
+            markets: vec![&self.e],
+            min_lp_bps: 0,
+            max_lp_bps: 0,
+            max_gap_bps: 0,
+            arbitrage: false,
             max_weight_bps: 10_000,
             max_ltv_bps: 0,
             cooldown: 0,
@@ -79,6 +95,7 @@ impl World<'_> {
     fn publish(&self, mandate: &Mandate) -> Result<Address, Error> {
         let plan = Plan {
             weights: vec![&self.e, 10_000],
+            liquidity: vec![&self.e],
             carry: CarryPlan::Off,
         };
         let memo = Memo {
@@ -115,7 +132,7 @@ fn unapproved_pools_and_assets_are_refused() {
     let mut mandate = w.mandate();
     mandate.venues = vec![&w.e, Address::generate(&w.e)];
     assert_eq!(w.publish(&mandate), Err(Error::VenueNotApproved));
-    w.registry.set_asset(&w.asset, &false);
+    w.registry.remove_asset(&w.asset);
     assert_eq!(w.publish(&w.mandate()), Err(Error::AssetNotApproved));
 }
 

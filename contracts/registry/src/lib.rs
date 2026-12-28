@@ -1,14 +1,14 @@
 //! Deploys strategies and keeps the public list of them.
 //!
 //! Publishing is open to everyone. The admin only decides which pools and
-//! assets are safe to use, and the protocol fee for strategies published from
+//! assets are safe to use, where prices come from, and the protocol fee for strategies published from
 //! then on. It has no power over a strategy that already exists.
 #![no_std]
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, Address, BytesN,
     ContractExecutable, Env, Vec,
 };
-use supercargo_interfaces::strategy::{Mandate, Memo, Plan, StrategyClient, Terms};
+use supercargo_interfaces::strategy::{Feed, Mandate, Memo, Plan, StrategyClient, Terms};
 
 #[cfg(test)]
 mod test;
@@ -25,7 +25,7 @@ const THRESHOLD: u32 = EXTEND_TO - 7 * DAY;
 pub enum Error {
     /// The protocol fee is above the hard cap.
     FeeTooHigh = 101,
-    /// A pool in the mandate is not approved.
+    /// A lending or exchange pool in the mandate is not approved.
     VenueNotApproved = 102,
     /// An asset in the mandate is not approved.
     AssetNotApproved = 103,
@@ -46,6 +46,8 @@ enum Key {
     Settings,
     Count,
     Venue(Address),
+    Market(Address),
+    /// Approved assets, each with its reference price feed.
     Asset(Address),
     Strategy(u32),
     Known(Address),
@@ -69,15 +71,19 @@ impl Registry {
         e: Env,
         settings: Settings,
         venues: Vec<Address>,
-        assets: Vec<Address>,
+        markets: Vec<Address>,
+        assets: Vec<(Address, Feed)>,
     ) -> Result<(), Error> {
         check_fee(settings.protocol_fee_bps)?;
         e.storage().instance().set(&Key::Settings, &settings);
         for venue in venues.iter() {
             e.storage().instance().set(&Key::Venue(venue), &true);
         }
-        for asset in assets.iter() {
-            e.storage().instance().set(&Key::Asset(asset), &true);
+        for market in markets.iter() {
+            e.storage().instance().set(&Key::Market(market), &true);
+        }
+        for (asset, feed) in assets.iter() {
+            e.storage().instance().set(&Key::Asset(asset), &feed);
         }
         Ok(())
     }
@@ -95,12 +101,15 @@ impl Registry {
     ) -> Result<Address, Error> {
         creator.require_auth();
         extend_instance(&e);
-        if mandate.venues.iter().any(|v| !has(&e, &Key::Venue(v))) {
+        let venues_ok = mandate.venues.iter().all(|v| has(&e, &Key::Venue(v)));
+        let mut markets = mandate.markets.iter();
+        if !venues_ok || markets.any(|m| !has(&e, &Key::Market(m.pool))) {
             return Err(Error::VenueNotApproved);
         }
-        let asset_ok = |asset: &Address| has(&e, &Key::Asset(asset.clone()));
-        if !asset_ok(&mandate.asset) || !mandate.quote.iter().all(asset_ok) {
-            return Err(Error::AssetNotApproved);
+        let mut feeds = Vec::new(&e);
+        for asset in core::iter::once(&mandate.asset).chain(mandate.quote.iter()) {
+            let feed: Option<Feed> = e.storage().instance().get(&Key::Asset(asset.clone()));
+            feeds.push_back(feed.ok_or(Error::AssetNotApproved)?);
         }
 
         let settings = Self::settings(e.clone());
@@ -111,6 +120,7 @@ impl Registry {
             operator,
             protocol: settings.protocol,
             protocol_fee_bps: settings.protocol_fee_bps,
+            feeds,
         };
         let mut salt = [0u8; 32];
         salt[..4].copy_from_slice(&index.to_be_bytes());
@@ -163,6 +173,10 @@ impl Registry {
         has(&e, &Key::Venue(venue))
     }
 
+    pub fn is_market(e: Env, market: Address) -> bool {
+        has(&e, &Key::Market(market))
+    }
+
     pub fn is_asset(e: Env, asset: Address) -> bool {
         has(&e, &Key::Asset(asset))
     }
@@ -180,9 +194,21 @@ impl Registry {
         set_flag(&e, &Key::Venue(venue), approved);
     }
 
-    pub fn set_asset(e: Env, asset: Address, approved: bool) {
+    pub fn set_market(e: Env, market: Address, approved: bool) {
         Self::settings(e.clone()).admin.require_auth();
-        set_flag(&e, &Key::Asset(asset), approved);
+        set_flag(&e, &Key::Market(market), approved);
+    }
+
+    /// Approve an asset, or change the feed its price comes from. Strategies
+    /// that exist keep the feed they started with.
+    pub fn set_asset(e: Env, asset: Address, feed: Feed) {
+        Self::settings(e.clone()).admin.require_auth();
+        e.storage().instance().set(&Key::Asset(asset), &feed);
+    }
+
+    pub fn remove_asset(e: Env, asset: Address) {
+        Self::settings(e.clone()).admin.require_auth();
+        e.storage().instance().remove(&Key::Asset(asset));
     }
 }
 

@@ -1,5 +1,7 @@
 //! Public types of a Supercargo strategy.
-use soroban_sdk::{contractclient, contracttype, Address, Bytes, BytesN, Env, String, Vec};
+use soroban_sdk::{contractclient, contracttype, Address, Bytes, BytesN, Env, String, Symbol, Vec};
+
+use crate::exchange::Market;
 
 /// 100% in basis points.
 pub const BPS: u32 = 10_000;
@@ -12,10 +14,22 @@ pub struct Mandate {
     pub name: String,
     /// The asset people deposit and are paid back in.
     pub asset: Address,
-    /// The asset a carry may borrow and lend. `None` forbids borrowing.
+    /// The other asset: what a carry borrows, and what the markets trade the
+    /// deposit asset against. `None` allows only lending.
     pub quote: Option<Address>,
     /// Blend pools the strategy may use.
     pub venues: Vec<Address>,
+    /// Exchange pools the strategy may trade on. Trading for liquidity needs at
+    /// least two, so that one can vouch for the price of the other.
+    pub markets: Vec<Market>,
+    /// Bounds on the share kept as exchange liquidity, all markets together.
+    /// The lower one keeps an operator from trading the idea away.
+    pub min_lp_bps: u32,
+    pub max_lp_bps: u32,
+    /// How far a trade may be from the reference price.
+    pub max_gap_bps: u32,
+    /// Whether the operator may trade one market against another.
+    pub arbitrage: bool,
     /// Largest share of the base asset allowed in one venue.
     pub max_weight_bps: u32,
     /// Largest debt, as a share of the collateral in the borrowing venue.
@@ -60,7 +74,10 @@ impl CarryPlan {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Plan {
+    /// Share lent in each of `Mandate::venues`.
     pub weights: Vec<u32>,
+    /// Share kept as liquidity in each of `Mandate::markets`.
+    pub liquidity: Vec<u32>,
     pub carry: CarryPlan,
 }
 
@@ -99,6 +116,14 @@ pub struct VenueReading {
     pub reserves: Vec<Figures>,
 }
 
+/// One exchange pool, as the contract read it, with the strategy's own part.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MarketReading {
+    pub base: i128,
+    pub quote: i128,
+}
+
 /// The market at the moment of a decision, read by the contract from the pools
 /// and their oracle. The operator cannot supply or change any of it, so a
 /// decision can be judged against data it had no hand in.
@@ -107,10 +132,14 @@ pub struct VenueReading {
 pub struct Reading {
     /// What the strategy was worth, in the base asset. Zero before it opens.
     pub value: i128,
-    /// Oracle prices. Zero if the mandate has no quote asset, or no fresh price.
+    /// Prices from the oracle Blend uses. Zero if the mandate has no quote asset, or no fresh price.
     pub base_price: i128,
     pub quote_price: i128,
+    /// The independent reference price: base asset per quote asset, scaled by
+    /// 1e12. Zero if there is no quote asset or no fresh price.
+    pub rate: i128,
     pub venues: Vec<VenueReading>,
+    pub markets: Vec<MarketReading>,
 }
 
 /// A decision, kept on chain.
@@ -126,6 +155,15 @@ pub struct LogEntry {
     pub reading: Reading,
 }
 
+/// Where to read an independent price in dollars: a SEP-40 oracle and its name
+/// for the asset.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Feed {
+    pub oracle: Address,
+    pub symbol: Symbol,
+}
+
 /// Terms the registry fixes when it deploys a strategy.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -137,6 +175,8 @@ pub struct Terms {
     pub protocol: Address,
     /// The protocol's share of profit.
     pub protocol_fee_bps: u32,
+    /// Reference prices for the base asset, then the quote asset if there is one.
+    pub feeds: Vec<Feed>,
 }
 
 #[contracttype]
@@ -145,6 +185,18 @@ pub struct Checkpoint {
     pub timestamp: u64,
     /// Value of one share in the base asset, scaled by 1e12.
     pub share_price: i128,
+}
+
+/// One arbitrage: bought on one market and sold on another, in one transaction.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Trade {
+    pub timestamp: u64,
+    /// Indexes into `Mandate::markets`.
+    pub buy: u32,
+    pub sell: u32,
+    pub amount: i128,
+    pub profit: i128,
 }
 
 /// Everything a reader needs to judge a strategy, in one call.
@@ -165,6 +217,15 @@ pub struct Snapshot {
     pub idle: i128,
     /// Base asset supplied to each venue, in `Mandate::venues` order.
     pub supplied: Vec<i128>,
+    /// Value of the liquidity in each market, in `Mandate::markets` order.
+    pub liquidity: Vec<i128>,
+    /// Quote asset in the contract, not in use.
+    pub quote_idle: i128,
+    /// Arbitrage so far.
+    pub trades: u32,
+    pub trade_profit: i128,
+    /// The reference price, as in `Reading::rate`.
+    pub rate: i128,
     /// Quote asset owed and lent by the carry.
     pub debt: i128,
     pub lent: i128,

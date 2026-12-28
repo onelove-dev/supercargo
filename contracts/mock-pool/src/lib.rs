@@ -1,4 +1,5 @@
-//! A small stand-in for a Blend pool and its oracle, for tests only.
+//! A small stand-in for a Blend pool and its oracle, for tests only. The
+//! exchanges and the price feed are in `exchange`.
 //!
 //! It keeps Blend's share accounting, rounding directions, token transfers and
 //! health check. Rates move only when a test moves them.
@@ -8,6 +9,8 @@ use soroban_sdk::{
     Address, Env, Map, Vec,
 };
 use supercargo_interfaces::blend::*;
+
+pub mod exchange;
 
 #[contracttype]
 enum Key {

@@ -6,10 +6,14 @@ use soroban_sdk::{
 };
 use supercargo_interfaces::{
     blend::{self, Asset, OracleClient, PoolClient, Request, Reserve, RATE_SCALE},
-    strategy::{Figures, Mandate, Plan, Reading, VenueReading, BPS},
+    strategy::{Figures, Mandate, MarketReading, Plan, Reading, VenueReading, BPS},
 };
 
-use crate::{error::Error, storage};
+use crate::{
+    error::Error,
+    market::{Exchange, Rate},
+    storage,
+};
 
 /// Oldest price the strategy will act on, in seconds.
 const MAX_PRICE_AGE: u64 = 3_600;
@@ -107,18 +111,23 @@ impl Book {
         self.lent + self.quote_idle - self.debt
     }
 
-    /// Total value in the base asset. The oracle prices only the spread, so a
-    /// bad price cannot move the value of members' principal.
+    /// Total value in the base asset. The reference price is used only for the
+    /// spread and for liquidity, so a bad price cannot move the value of money
+    /// that is simply lent.
     pub fn nav(&self, e: &Env, m: &Mandate, plan: &Plan) -> Result<i128, Error> {
         let spread = self.spread();
-        if spread == 0 && plan.carry.as_ref().is_none() {
+        let trades = plan.liquidity.iter().any(|w| w > 0);
+        if spread == 0 && !trades && plan.carry.as_ref().is_none() {
             return Ok(self.base());
         }
         // With a carry, always ask for the price: see "Stable footprints" in
         // the strategy.
-        match Price::load(e, m, plan) {
-            Ok(price) => Ok(self.base() + price.to_base(spread)),
-            Err(_) if spread == 0 => Ok(self.base()),
+        match reference(e) {
+            Ok(rate) => {
+                let liquidity = liquidity(e, m, plan, rate)?;
+                Ok(self.base() + liquidity.iter().sum::<i128>() + rate.to_base(spread))
+            }
+            Err(_) if spread == 0 && !trades => Ok(self.base()),
             Err(error) => Err(error),
         }
     }
@@ -132,8 +141,27 @@ impl Book {
     }
 }
 
+/// The independent reference price. See `market`.
+pub fn reference(e: &Env) -> Result<Rate, Error> {
+    Rate::load(e, &storage::terms(e).feeds)
+}
+
+/// Value of our liquidity in each market. Markets outside the plan count as
+/// zero, so tokens sent to the strategy cannot change its price.
+pub fn liquidity(e: &Env, m: &Mandate, plan: &Plan, rate: Rate) -> Result<Vec<i128>, Error> {
+    let mut values = Vec::new(e);
+    for (i, weight) in plan.liquidity.iter().enumerate() {
+        values.push_back(if weight > 0 {
+            Exchange::new(e, m, i as u32)?.value(rate)
+        } else {
+            0
+        });
+    }
+    Ok(values)
+}
+
 /// Oracle prices of both assets, from the oracle Blend itself uses to decide
-/// liquidations.
+/// liquidations. Used for the size of the debt, never for a trade.
 pub struct Price {
     base: i128,
     quote: i128,
@@ -161,10 +189,6 @@ impl Price {
             base: fetch(&m.asset)?,
             quote: fetch(quote)?,
         })
-    }
-
-    pub fn to_base(&self, quote_amount: i128) -> i128 {
-        mul_div(quote_amount, self.quote, self.base)
     }
 
     pub fn to_base_up(&self, quote_amount: i128) -> i128 {
@@ -200,11 +224,23 @@ pub fn read(e: &Env, m: &Mandate, plan: &Plan, book: &Book, value: i128) -> Read
         });
     }
     let price = Price::load(e, m, plan).ok();
+    let mut markets = Vec::new(e);
+    for i in 0..m.markets.len() {
+        if let Ok(exchange) = Exchange::new(e, m, i) {
+            let depth = exchange.depth();
+            markets.push_back(MarketReading {
+                base: depth.base,
+                quote: depth.quote,
+            });
+        }
+    }
     Reading {
         value,
         base_price: price.as_ref().map_or(0, |p| p.base),
         quote_price: price.as_ref().map_or(0, |p| p.quote),
+        rate: reference(e).map_or(0, |r| r.0),
         venues,
+        markets,
     }
 }
 

@@ -2,4 +2,5 @@
 #![no_std]
 
 pub mod blend;
+pub mod exchange;
 pub mod strategy;

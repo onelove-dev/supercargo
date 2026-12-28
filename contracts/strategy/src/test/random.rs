@@ -60,6 +60,10 @@ impl Voyage<'_> {
             pool.set_price(&self.w.xlm.address, &(self.price * ONE / 100));
             pool.set_price(&self.w.usd.address, &ONE);
         }
+        self.w
+            .feed
+            .set(&symbol_short!("XLM"), &(self.price * ONE / 100));
+        self.w.feed.set(&symbol_short!("USD"), &ONE);
     }
 
     fn pass_time(&self) {

@@ -31,6 +31,17 @@ pub struct Deleveraged {
     pub debt_after: i128,
 }
 
+/// Bought on one market and sold on another, for more than it cost.
+#[contractevent]
+pub struct Arbitraged {
+    #[topic]
+    pub buy: u32,
+    #[topic]
+    pub sell: u32,
+    pub amount: i128,
+    pub profit: i128,
+}
+
 /// A performance fee was set aside. Emitted once per recipient and token.
 #[contractevent]
 pub struct FeeAccrued {

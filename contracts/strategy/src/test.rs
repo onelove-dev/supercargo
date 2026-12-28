@@ -1,17 +1,22 @@
 extern crate std;
 
 mod random;
+mod trading;
 
 use soroban_sdk::{
+    symbol_short,
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
     vec, Address, Bytes, BytesN, Env, String, Vec,
 };
 use supercargo_interfaces::{
     blend::RATE_SCALE,
-    strategy::{Carry, CarryPlan, Mandate, Memo, Plan, Terms},
+    strategy::{Carry, CarryPlan, Feed, Mandate, Memo, Plan, Terms},
 };
-use supercargo_mock_pool::{MockPool, MockPoolClient};
+use supercargo_mock_pool::{
+    exchange::feed::{MockFeed, MockFeedClient},
+    MockPool, MockPoolClient,
+};
 
 use crate::{Error, Strategy, StrategyClient};
 
@@ -24,6 +29,7 @@ struct World<'a> {
     usd: TokenClient<'a>,
     a: MockPoolClient<'a>,
     b: MockPoolClient<'a>,
+    feed: MockFeedClient<'a>,
     creator: Address,
     operator: Address,
     protocol: Address,
@@ -53,7 +59,11 @@ impl World<'_> {
             pool.set_price(&xlm, &(ONE / 2)); // 1 XLM = 0.5 USD
             pool
         };
+        let feed = MockFeedClient::new(&e, &e.register(MockFeed, ()));
+        feed.set(&symbol_short!("XLM"), &(ONE / 2));
+        feed.set(&symbol_short!("USD"), &ONE);
         World {
+            feed,
             a: pool(),
             b: pool(),
             xlm: TokenClient::new(&e, &xlm),
@@ -77,6 +87,11 @@ impl World<'_> {
             asset: self.xlm.address.clone(),
             quote: Some(self.usd.address.clone()),
             venues: vec![&self.e, self.a.address.clone(), self.b.address.clone()],
+            markets: vec![&self.e],
+            min_lp_bps: 0,
+            max_lp_bps: 0,
+            max_gap_bps: 0,
+            arbitrage: false,
             max_weight_bps: 10_000,
             max_ltv_bps: 5_000,
             cooldown: 3_600,
@@ -95,6 +110,7 @@ impl World<'_> {
     fn plan(&self, a: u32, b: u32) -> Plan {
         Plan {
             weights: vec![&self.e, a, b],
+            liquidity: vec![&self.e],
             carry: CarryPlan::Off,
         }
     }
@@ -103,6 +119,7 @@ impl World<'_> {
     fn carry(&self, a: u32, b: u32, ltv_bps: u32) -> Plan {
         Plan {
             weights: vec![&self.e, a, b],
+            liquidity: vec![&self.e],
             carry: CarryPlan::On(Carry {
                 borrow_from: 0,
                 lend_to: 1,
@@ -118,6 +135,17 @@ impl World<'_> {
             operator: self.operator.clone(),
             protocol: self.protocol.clone(),
             protocol_fee_bps: 200,
+            feeds: vec![
+                &self.e,
+                Feed {
+                    oracle: self.feed.address.clone(),
+                    symbol: symbol_short!("XLM"),
+                },
+                Feed {
+                    oracle: self.feed.address.clone(),
+                    symbol: symbol_short!("USD"),
+                },
+            ],
         };
         let id = self
             .e
@@ -140,6 +168,8 @@ impl World<'_> {
             pool.set_price(&self.xlm.address, &(ONE / 2));
             pool.set_price(&self.usd.address, &ONE);
         }
+        self.feed.set(&symbol_short!("XLM"), &(ONE / 2));
+        self.feed.set(&symbol_short!("USD"), &ONE);
     }
 }
 

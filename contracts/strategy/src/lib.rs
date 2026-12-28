@@ -1,7 +1,7 @@
 //! One Supercargo strategy.
 //!
 //! Members pool one asset. The operator, usually an AI agent, decides how it is
-//! spread across Blend pools, inside a mandate fixed at creation. The operator
+//! spread across Blend pools and exchange pools, inside a mandate fixed at creation. The operator
 //! can move money between approved venues and nowhere else. Members can leave at
 //! any time.
 //!
@@ -17,6 +17,7 @@
 mod book;
 mod error;
 mod event;
+mod market;
 mod rules;
 mod storage;
 #[cfg(test)]
@@ -25,11 +26,12 @@ mod test;
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Env, Vec};
 use supercargo_interfaces::{
     blend::RATE_SCALE,
-    strategy::{Checkpoint, LogEntry, Mandate, Member, Memo, Payout, Plan, Snapshot, Terms},
+    strategy::{Checkpoint, LogEntry, Mandate, Member, Memo, Payout, Plan, Snapshot, Terms, Trade},
 };
 
 use book::{bps, mul_div, Book, Price};
 pub use error::Error;
+use market::{shares_above, Exchange, Rate, MIN_TRADE};
 use storage::State;
 
 /// Most value a rebalance may lose to rounding, in basis points.
@@ -45,6 +47,8 @@ const LTV_TOLERANCE_BPS: u32 = 300;
 /// Share price history: at most one point per interval, and this many points.
 const CHECKPOINT_INTERVAL: u64 = 1_800;
 const MAX_CHECKPOINTS: u32 = 120;
+/// Arbitrages kept for readers. The totals count all of them.
+const MAX_TRADES: u32 = 20;
 
 #[contract]
 pub struct Strategy;
@@ -67,6 +71,11 @@ impl Strategy {
                 return Err(Error::BadMandate);
             }
         }
+        for i in 0..mandate.markets.len() {
+            if !Exchange::new(&e, &mandate, i)?.matches() {
+                return Err(Error::BadMandate);
+            }
+        }
         let now = e.ledger().timestamp();
         storage::set_terms(&e, &terms);
         storage::set_mandate(&e, &mandate);
@@ -83,6 +92,8 @@ impl Strategy {
                 members: 0,
                 total_shares: 0,
                 bond: 0,
+                trades: 0,
+                trade_profit: 0,
             },
         );
         storage::extend_instance(&e);
@@ -102,18 +113,9 @@ impl Strategy {
             return Err(Error::BelowMinimum);
         }
 
-        let before = Book::load(&e, &m, &state.plan);
-        let shares = if state.total_shares == 0 {
-            amount
-        } else {
-            let nav = before.nav(&e, &m, &state.plan)?;
-            if nav <= 0 {
-                return Err(Error::NoValue);
-            }
-            mul_div(amount, state.total_shares, nav)
-        };
-        if shares <= 0 || shares < min_shares {
-            return Err(Error::Slippage);
+        let nav = Book::load(&e, &m, &state.plan).nav(&e, &m, &state.plan)?;
+        if state.total_shares > 0 && nav <= 0 {
+            return Err(Error::NoValue);
         }
 
         let me = e.current_contract_address();
@@ -122,6 +124,28 @@ impl Strategy {
             book::supply_base(&e, &m, i as u32, bps(amount, weight));
         }
         Self::expand_carry(&e, &m, &state.plan)?;
+        // Trading costs a little. The new member pays for their own trades, so
+        // count what the deposit added and not what was sent.
+        let mut added = amount;
+        if state.plan.liquidity.iter().any(|w| w > 0) {
+            let rate = book::reference(&e)?;
+            for (i, weight) in state.plan.liquidity.iter().enumerate() {
+                let part = bps(amount, weight);
+                if part >= MIN_TRADE {
+                    Exchange::new(&e, &m, i as u32)?.add(part, rate)?;
+                }
+            }
+            let after = Book::load(&e, &m, &state.plan).nav(&e, &m, &state.plan)?;
+            added = (after - nav).min(amount);
+        }
+        let shares = if state.total_shares == 0 {
+            added
+        } else {
+            mul_div(added, state.total_shares, nav)
+        };
+        if shares <= 0 || shares < min_shares {
+            return Err(Error::Slippage);
+        }
 
         let mut member = storage::member(&e, &from);
         if member.shares == 0 {
@@ -150,7 +174,8 @@ impl Strategy {
     /// Redeem shares for a proportional part of everything the strategy holds.
     ///
     /// Works while the strategy is closed, and without an oracle unless the
-    /// carry has lost money. Fees are taken from profit only. If the member
+    /// carry has lost money. Liquidity is sold back into the deposit asset, and
+    /// `min_base` protects the member from a bad price. Fees are taken from profit only. If the member
     /// cannot receive the quote asset, it is set aside for `claim`.
     pub fn exit(e: Env, from: Address, shares: i128, min_base: i128) -> Result<Payout, Error> {
         from.require_auth();
@@ -199,7 +224,7 @@ impl Strategy {
         }
 
         let mut quote_paid = 0;
-        let pays_quote = state.plan.carry.as_ref().is_some() || book.quote_idle > 0;
+        let pays_quote = state.plan.carry.as_ref().is_some() || gross.quote > 0;
         if let (Some(quote), true) = (&m.quote, pays_quote) {
             let profit = if gross.base >= basis { gross.quote } else { 0 };
             quote_paid = gross.quote - Self::take_fees(&e, &terms, &m, quote, profit);
@@ -250,7 +275,25 @@ impl Strategy {
             (None, _) => true,
             _ => false,
         };
-        let base = book.base();
+        // Selling liquidity comes first, because it adds base to spread.
+        let trades = |p: &Plan| p.liquidity.iter().any(|w| w > 0);
+        let mut turnover = 0;
+        let mut held = Vec::new(&e);
+        let mut rate = None;
+        if trades(&state.plan) || trades(&plan) {
+            let reference = book::reference(&e)?;
+            held = book::liquidity(&e, &m, &state.plan, reference)?;
+            let whole = book.base() + held.iter().sum::<i128>();
+            for (i, value) in held.iter().enumerate() {
+                let target = bps(whole, plan.liquidity.get(i as u32).unwrap_or(0));
+                if value > target + MIN_TRADE {
+                    turnover += Self::sell_liquidity(&e, &m, i as u32, value, target, reference)?;
+                }
+            }
+            book.idle = book::free_balance(&e, &m.asset);
+            rate = Some((reference, whole));
+        }
+        let base = rate.map_or(book.base(), |(_, whole)| whole);
         if !same_route {
             book::recall(&e, &m, &state.plan, book.lent);
             book.quote_idle += book.lent;
@@ -273,6 +316,15 @@ impl Strategy {
         for (venue, change) in moves() {
             book::withdraw_base(&e, &m, venue, -change);
         }
+        if let Some((reference, whole)) = rate {
+            for (i, weight) in plan.liquidity.iter().enumerate() {
+                let missing = bps(whole, weight) - held.get(i as u32).unwrap_or(0);
+                let amount = missing.min(book::free_balance(&e, &m.asset));
+                if amount >= MIN_TRADE {
+                    turnover += Exchange::new(&e, &m, i as u32)?.add(amount, reference)?;
+                }
+            }
+        }
         for (venue, change) in moves() {
             let free = book::free_balance(&e, &m.asset);
             book::supply_base(&e, &m, venue, change.min(free));
@@ -282,7 +334,10 @@ impl Strategy {
         Self::expand_carry(&e, &m, &plan)?;
 
         let nav = Book::load(&e, &m, &plan).nav(&e, &m, &plan)?;
-        if nav < nav_before - bps(nav_before, MAX_REBALANCE_LOSS_BPS) {
+        // Each trade was already held close to the reference price. This bounds
+        // all of them together.
+        let allowed = bps(nav_before, MAX_REBALANCE_LOSS_BPS) + bps(turnover, m.max_gap_bps);
+        if nav < nav_before - allowed {
             return Err(Error::ValueLost);
         }
 
@@ -302,6 +357,69 @@ impl Strategy {
         }
         .publish(&e);
         Ok(nav)
+    }
+
+    /// Buy the quote asset on one market and sell it on another, with money that
+    /// is idle or lent in `venue`. Only the operator may ask.
+    ///
+    /// No price is needed: the strategy must end with at least `min_profit`
+    /// more of its own asset than it started with, or nothing happens at all.
+    pub fn arbitrage(
+        e: Env,
+        venue: u32,
+        buy: u32,
+        sell: u32,
+        amount: i128,
+        min_profit: i128,
+    ) -> Result<i128, Error> {
+        storage::terms(&e).operator.require_auth();
+        storage::extend_instance(&e);
+        let m = storage::mandate(&e);
+        let mut state = storage::state(&e);
+        let allowed = m.arbitrage && buy != sell && venue < m.venues.len();
+        if !allowed || amount < MIN_TRADE || min_profit <= 0 {
+            return Err(Error::TradeNotAllowed);
+        }
+
+        let start = book::free_balance(&e, &m.asset);
+        let borrowed = book::withdraw_base(&e, &m, venue, amount - start.min(amount));
+        let before = book::free_balance(&e, &m.asset);
+        if before < amount {
+            return Err(Error::TradeNotAllowed);
+        }
+        let bought = Exchange::new(&e, &m, buy)?.buy(amount)?;
+        Exchange::new(&e, &m, sell)?.sell(bought, 1)?;
+        let profit = book::free_balance(&e, &m.asset) - before;
+        if profit < min_profit {
+            return Err(Error::NoProfit);
+        }
+        // Lend it all again. If the money was idle, only the profit goes in.
+        book::supply_base(&e, &m, venue, borrowed + profit);
+
+        let mut trades = storage::trades(&e);
+        if trades.len() == MAX_TRADES {
+            trades.pop_front();
+        }
+        trades.push_back(Trade {
+            timestamp: e.ledger().timestamp(),
+            buy,
+            sell,
+            amount,
+            profit,
+        });
+        storage::set_trades(&e, &trades);
+        state.trades += 1;
+        state.trade_profit += profit;
+        storage::set_state(&e, &state);
+        Self::record(&e, &m, &state);
+        event::Arbitraged {
+            buy,
+            sell,
+            amount,
+            profit,
+        }
+        .publish(&e);
+        Ok(profit)
     }
 
     /// Bring the debt back to plan once it has drifted over the mandate's
@@ -380,8 +498,14 @@ impl Strategy {
             }
             _ => 0,
         };
+        let rate = book::reference(&e).unwrap_or(Rate(0));
         Ok(Snapshot {
             terms: storage::terms(&e),
+            liquidity: book::liquidity(&e, &mandate, &state.plan, rate)?,
+            quote_idle: book.quote_idle,
+            trades: state.trades,
+            trade_profit: state.trade_profit,
+            rate: rate.0,
             nav: book.nav(&e, &mandate, &state.plan)?,
             mandate,
             plan: state.plan,
@@ -411,6 +535,11 @@ impl Strategy {
         storage::log(&e, index)
     }
 
+    /// The latest arbitrages, oldest first.
+    pub fn trades(e: Env) -> Vec<Trade> {
+        storage::trades(&e)
+    }
+
     pub fn history(e: Env) -> Vec<Checkpoint> {
         storage::history(&e)
     }
@@ -427,6 +556,25 @@ impl Strategy {
             book::raise_debt(e, m, plan, book.debt, target);
         }
         Ok(())
+    }
+
+    /// Sell the part of a market's liquidity above `target`. Returns the value
+    /// that was swapped.
+    fn sell_liquidity(
+        e: &Env,
+        m: &Mandate,
+        market: u32,
+        value: i128,
+        target: i128,
+        rate: Rate,
+    ) -> Result<i128, Error> {
+        let exchange = Exchange::new(e, m, market)?;
+        let (own, _) = exchange.shares();
+        let out = exchange.remove(shares_above(own, value, target));
+        if out.quote < book::DUST {
+            return Ok(0);
+        }
+        exchange.sell_near(out.quote, rate)
     }
 
     /// Take `shares / total` of every position out of the venues.
@@ -462,7 +610,24 @@ impl Strategy {
             };
         }
 
+        // Liquidity comes back as both assets. Sell the other one, so that a
+        // member leaves with what they came with.
         let mut base = part(book.idle);
+        let mut spare = quote - owes;
+        for (i, weight) in plan.liquidity.iter().enumerate() {
+            if weight > 0 {
+                let exchange = Exchange::new(e, m, i as u32)?;
+                let out = exchange.remove(part(exchange.shares().0));
+                base += out.base;
+                spare += out.quote;
+                if spare >= book::DUST {
+                    if let Some(sold) = exchange.try_sell(spare) {
+                        base += sold;
+                        spare = 0;
+                    }
+                }
+            }
+        }
         for (i, held) in book.supplied.iter().enumerate() {
             let mut amount = part(held);
             if plan
@@ -476,7 +641,7 @@ impl Strategy {
         }
         Ok(Payout {
             base,
-            quote: (quote - owes).max(0),
+            quote: spare.max(0),
         })
     }
 
