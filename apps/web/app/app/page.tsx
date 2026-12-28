@@ -59,7 +59,7 @@ export default async function Strategies() {
           </p>
         </div>
         <Link href="/app/new" className="button-quiet">
-          Publish your own
+          Build your own
         </Link>
       </div>
       {open.length === 0 ? (
@@ -67,7 +67,7 @@ export default async function Strategies() {
           <h2 className="text-[22px]">Nobody has published a strategy yet</h2>
           <p className="mt-2 mb-5 text-soft">Be the first. It takes about a minute.</p>
           <Link href="/app/new" className="button">
-            Publish a strategy
+            Build a strategy
           </Link>
         </div>
       ) : (

@@ -2,18 +2,23 @@ import { otherAsset, type Strategy, venueName } from "@supercargo/sdk";
 import { symbolOf } from "@/lib/describe";
 import { amount } from "@/lib/format";
 
-const FILLS = ["#1c4fd8", "#d98a00", "#0a8f74", "#7340d0"];
+const FILLS = ["#1c4fd8", "#d98a00", "#0a8f74", "#7340d0", "#c2407a"];
 
 /** Where a strategy's money is right now. */
 export function Allocation({ strategy }: { strategy: Strategy }) {
-  const { venues, supplied, idle, debt, lent, plan } = strategy;
+  const { venues, exchanges, liquidity, supplied, idle, debt, lent, plan } = strategy;
   const parts = [
     ...venues.map((v, i) => ({
       name: venueName(v),
       value: supplied[i] ?? 0,
       fill: FILLS[i] ?? FILLS[0],
     })),
-    { name: "Not lent", value: idle, fill: "#a9adba" },
+    ...exchanges.map((x, i) => ({
+      name: `Trading fees on ${venueName(x)}`,
+      value: liquidity[i] ?? 0,
+      fill: FILLS[venues.length + i] ?? FILLS[0],
+    })),
+    { name: "Not in use", value: idle, fill: "#a9adba" },
   ].filter((p) => p.value > 0.005);
   const total = parts.reduce((sum, p) => sum + p.value, 0);
   const { carry } = plan;

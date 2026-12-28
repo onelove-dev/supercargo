@@ -19,7 +19,7 @@ export function Footer() {
             Strategies
           </Link>
           <Link className={link} href="/app/new">
-            Publish a strategy
+            Build a strategy
           </Link>
           <Link className={link} href="/agents">
             Connect your AI

@@ -1,6 +1,7 @@
 import {
   getDecisions,
   getStrategy,
+  getTrades,
   isStrategy,
   type LoggedDecision,
   listStrategies,
@@ -9,6 +10,7 @@ import {
   observeMainnet,
   REGISTRY,
   type Strategy,
+  type Trade,
 } from "@supercargo/sdk";
 import { unstable_cache } from "next/cache";
 import { LEDGER } from "./tag";
@@ -39,6 +41,7 @@ export const loadMainnet = (): Promise<Market | null> =>
 export interface StrategyPage {
   strategy: Strategy;
   decisions: LoggedDecision[];
+  trades: Trade[];
 }
 
 /** `undefined` if there is no such strategy, `null` if the ledger is unreachable. */
@@ -49,7 +52,11 @@ export async function loadStrategy(id: string): Promise<StrategyPage | null | un
   if (!known) return undefined;
   const read = async () => {
     const strategy = await getStrategy(id);
-    return { strategy, decisions: await getDecisions(strategy) };
+    const [decisions, trades] = await Promise.all([
+      getDecisions(strategy),
+      strategy.trades > 0 ? getTrades(strategy) : [],
+    ]);
+    return { strategy, decisions, trades };
   };
-  return attempt(unstable_cache(read, ["strategy", id], recent));
+  return attempt(unstable_cache(read, ["strategy", REGISTRY, id], recent));
 }

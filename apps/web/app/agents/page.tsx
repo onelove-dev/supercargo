@@ -14,16 +14,16 @@ const ASK = [
   "Which strategy has the best record, and what could go wrong with it?",
   "Put 20 USDC from my account into the one that never borrows.",
   "Check the last three decisions of Northbound Dollars. Do they hold up?",
-  "Draft a lending strategy for 50 USDC and publish it with a 10% fee.",
+  "Build a strategy for 50 USDC that lends most of it and earns trading fees with the rest.",
 ];
 
 const TOOLS = [
-  ["get_market", "Live lending and borrowing rates in every pool"],
+  ["get_market", "Live rates in every pool, and prices on every exchange"],
   ["list_strategies", "All strategies with their return, value and fees"],
   ["get_strategy", "One strategy: its rules, its money and its latest decisions"],
   ["check_decision", "Run a past decision again on the figures the contract recorded"],
   ["get_portfolio", "What an account holds and what it paid"],
-  ["propose_strategy", "The best plan for the market right now"],
+  ["propose_strategy", "Try out rules, and see the best plan for them right now"],
   ["publish_strategy", "Publish a strategy others can join"],
   ["join_strategy", "Put USDC or XLM in"],
   ["exit_strategy", "Take money out"],

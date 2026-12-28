@@ -4,10 +4,12 @@ import type { ReactNode } from "react";
 import { Footer, TestnetNote } from "@/components/chrome";
 import { Decisions } from "@/components/decisions";
 import { FlagLine, Logo, NameFlags } from "@/components/flag";
+import { Idea } from "@/components/idea";
 import { Mainnet } from "@/components/mainnet";
+import { Prices } from "@/components/prices";
 import { RiskLabel } from "@/components/risk";
-import { loadMainnet, loadStrategies } from "@/lib/data";
-import { dollarsFirst, symbolOf } from "@/lib/describe";
+import { loadMainnet, loadMarket, loadStrategies } from "@/lib/data";
+import { describe, dollarsFirst, symbolOf } from "@/lib/describe";
 import { amount, percent } from "@/lib/format";
 
 export const revalidate = 60;
@@ -43,24 +45,21 @@ function Hero() {
     <div className="overflow-hidden bg-sea text-white">
       <Header />
       <div className="shell pt-10 pb-8 sm:pt-14 sm:pb-6">
-        <h1 className="max-w-[24ch] text-[42px] sm:text-[60px] lg:text-[80px]">
-          An AI agent earns on your dollars. It can never withdraw them.
+        <h1 className="max-w-[18ch] text-[44px] sm:text-[64px] lg:text-[84px]">
+          Build a winning strategy. No code.
         </h1>
         <p className="mt-6 max-w-[54ch] text-[18px] text-white/85 sm:text-[20px]">
-          Put in USDC and an agent lends it across Stellar’s lending pools, moving it as rates
-          change. You see the reason for every move, and withdraw when the pools have funds
-          available.
+          Tell the AI what you want your money to do. It reads the live markets, drafts the strategy
+          and runs it for you. Make it public, and earn a share when the people who join you profit.
         </p>
-        <div className="mt-9 flex flex-wrap gap-3">
-          <Link href="/app" className="button-sun">
-            See the strategies
-          </Link>
-          <Link
-            href="/agents"
-            className="inline-flex min-h-12 items-center rounded-lg border border-white/40 px-6 font-semibold hover:border-white"
-          >
-            Connect your own AI
-          </Link>
+        <div className="mt-9">
+          <Idea />
+          <p className="mt-5 text-white/85">
+            Rather not build?{" "}
+            <Link href="/app" className="font-semibold text-white underline underline-offset-4">
+              Join somebody else’s strategy
+            </Link>
+          </p>
         </div>
       </div>
       <FlagLine />
@@ -97,13 +96,13 @@ function Split({
 
 function Orders() {
   const can = [
-    "Move money between the pools on the list",
-    "Borrow a little against it, if the rules allow",
+    "Lend, trade and borrow within the rules you set",
+    "Use the pools and exchanges on the list",
     "Explain itself in writing, every time",
   ];
   const cannot = [
     "Send your money to anyone",
-    "Put more in one pool than the rules allow",
+    "Trade at a price the outside world does not confirm",
     "Change the rules or the fees after you join",
     "Block a withdrawal",
   ];
@@ -117,7 +116,7 @@ function Orders() {
     <section className="bg-signal text-white">
       <div className="shell py-16 sm:py-24">
         <h2 className="max-w-[20ch] text-[32px] sm:text-[44px]">
-          The agent works under orders it cannot rewrite
+          The AI works under orders it cannot rewrite
         </h2>
         <p className="mt-5 max-w-[58ch] text-[18px] text-white/85">
           Each strategy is a contract on Stellar with its rules built in. If an agent makes a bad
@@ -125,7 +124,7 @@ function Orders() {
         </p>
         <div className="mt-12 grid gap-x-16 gap-y-10 md:grid-cols-2">
           <div>
-            <h3 className="mb-4 text-[22px]">The agent can</h3>
+            <h3 className="mb-4 text-[22px]">It can</h3>
             <ul>
               {can.map((x) => (
                 <li key={x} className={item}>
@@ -136,7 +135,7 @@ function Orders() {
             </ul>
           </div>
           <div>
-            <h3 className="mb-4 text-[22px]">The agent cannot</h3>
+            <h3 className="mb-4 text-[22px]">It cannot</h3>
             <ul>
               {cannot.map((x) => (
                 <li key={x} className={item}>
@@ -152,11 +151,78 @@ function Orders() {
   );
 }
 
+const STEPS = [
+  [
+    "Describe it",
+    "Say what you want in your own words, like how much risk you accept. The AI compares the pools and exchanges and drafts a strategy. Change anything, by chat or by hand.",
+  ],
+  [
+    "Publish it",
+    "Put in the first deposit and your strategy goes live as its own contract on Stellar. The AI checks the markets every ten minutes and acts when it pays.",
+  ],
+  [
+    "Let others join",
+    "Anyone can put money in next to yours. When they take out a profit, your share of it is paid to you by the contract.",
+  ],
+];
+
+function Steps() {
+  return (
+    <section id="how" className="shell py-16 sm:py-24">
+      <h2 className="max-w-[22ch] text-[32px] sm:text-[44px]">From an idea to a live strategy</h2>
+      <ol className="mt-10 grid gap-x-10 gap-y-9 md:grid-cols-3">
+        {STEPS.map(([title, text], i) => (
+          <li key={title} className="border-t-4 border-signal pt-5">
+            <h3 className="text-[24px]">
+              {i + 1}. {title}
+            </h3>
+            <p className="mt-3 text-[17px] text-soft">{text}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+const BLOCKS = [
+  ["Lend", "Split money between lending pools, and move it as their rates change."],
+  ["Earn trading fees", "Put part of it in exchange pools and collect a cut of every trade there."],
+  ["Trade price gaps", "Buy where a coin is cheap and sell where it is dear, in a single step."],
+  ["Borrow", "Take a small loan where it is cheap and lend it where it pays more."],
+];
+
+function Blocks() {
+  return (
+    <section className="bg-wash">
+      <div className="shell grid gap-x-16 gap-y-10 py-16 sm:py-24 lg:grid-cols-[1fr_1.35fr]">
+        <div>
+          <h2 className="text-[32px] sm:text-[44px]">Four ways to earn, mixed your way</h2>
+          <p className="mt-5 max-w-[48ch] text-[18px] text-soft">
+            Use one or combine them. You set how far each may go, and the AI finds the best mix
+            inside those limits.
+          </p>
+          <Link href="/app/new" className="button mt-8 min-h-12">
+            Start building
+          </Link>
+        </div>
+        <dl className="grid gap-x-10 sm:grid-cols-2">
+          {BLOCKS.map(([name, text]) => (
+            <div key={name} className="border-t border-ink/20 py-6">
+              <dt className="text-[21px] font-bold tracking-tight">{name}</dt>
+              <dd className="mt-2 text-soft">{text}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+  );
+}
+
 /** What happens to 100 USDC of profit. */
 function Fees() {
   const parts = [
-    { who: "You", part: 88, look: "bg-sea text-white" },
-    { who: "Creator", part: 10, look: "bg-sun text-ink" },
+    { who: "People who joined", part: 78, look: "bg-sea text-white" },
+    { who: "You, the creator", part: 20, look: "bg-sun text-ink" },
     { who: "Supercargo", part: 2, look: "bg-alarm text-white" },
   ];
   return (
@@ -182,8 +248,8 @@ function Fees() {
         ))}
       </ul>
       <p className="mt-4 text-[14px] text-soft">
-        For 100 USDC of profit in a strategy whose creator takes 10%. Creators choose their cut, up
-        to 30%.
+        For 100 USDC of profit made by the people who joined, if you choose a 20% share. You can
+        choose up to 30%, and it is fixed once you publish.
       </p>
     </div>
   );
@@ -211,11 +277,7 @@ function Picks({ strategies }: { strategies: Strategy[] }) {
                   {s.name}
                 </Link>
               </h3>
-              <p className="mt-2 text-[15px] text-soft">
-                {s.limits.maxLtvBps > 0
-                  ? `Lends ${symbolOf(s)} in two pools. May also borrow against it when that earns more than the loan costs.`
-                  : `Lends ${symbolOf(s)} in two pools and never borrows. The simplest way to start.`}
-              </p>
+              <p className="mt-2 text-[15px] text-soft">{describe(s)}.</p>
               <div className="mt-3">
                 <RiskLabel risk={s.risk} />
               </div>
@@ -239,11 +301,19 @@ function Picks({ strategies }: { strategies: Strategy[] }) {
 const QUESTIONS = [
   [
     "Can I lose money?",
-    "Yes. Lending pools can fail, and a strategy that borrows can lose on a loan that costs more than it earns. The rules cap how much can go wrong, but they cannot remove the risk. A strategy that only lends carries less of it.",
+    "Yes. Lending pools can fail. Money that earns trading fees is half in another coin, so it loses when that coin falls. A loan can cost more than it earns. The rules cap how much can go wrong, but they cannot remove the risk. A strategy that only lends carries less of it.",
+  ],
+  [
+    "Do I need to know how to code or trade?",
+    "No. You describe what you want and the AI turns it into rules you can read and change. Knowing what you want helps: how much risk you accept, and which coin you hold.",
+  ],
+  [
+    "Who decides whether my strategy is any good?",
+    "Its record does. Every move and its reason are public, and so is what one share is worth over time. A good record does not promise a good future.",
   ],
   [
     "Who holds my money?",
-    "The strategy’s contract, and through it the lending pools it uses. Supercargo does not hold it, and neither does the agent or the creator.",
+    "The strategy’s contract, and through it the lending pools and exchanges it uses. Supercargo does not hold it, and neither does the agent or the creator.",
   ],
   [
     "How fast can I leave?",
@@ -260,7 +330,11 @@ const QUESTIONS = [
 ];
 
 export default async function Home() {
-  const [strategies, mainnet] = await Promise.all([loadStrategies(), loadMainnet()]);
+  const [strategies, mainnet, market] = await Promise.all([
+    loadStrategies(),
+    loadMainnet(),
+    loadMarket(),
+  ]);
   const open = (strategies?.filter((s) => s.open) ?? []).sort(dollarsFirst).slice(0, 3);
   const featured = open[0];
   const decision: LoggedDecision | null = featured
@@ -270,40 +344,58 @@ export default async function Home() {
     <div className="flex min-h-dvh flex-col">
       <Hero />
       <main>
+        <Steps />
+        <Blocks />
         <Split
-          id="how"
-          title="Rates move all day. You have better things to do."
+          title="A good strategy earns twice"
           text={
             <>
               <p>
-                The same dollar earns different amounts in different pools, and the best one keeps
-                changing. Keeping up by hand means watching charts and paying fees for moves that
-                turn out not to matter.
+                Once on your own money, and once more when people join you. You choose your share of
+                their profit, and the contract pays it out.
               </p>
               <p>
-                Your agent reads every pool straight from the ledger, works out what each possible
-                split would earn, and moves only when the gain is worth it.
+                Joining is free, and so is leaving. If somebody leaves with less than they put in,
+                they pay nothing and you earn nothing. You only win when they do.
               </p>
             </>
           }
         >
-          {mainnet ? (
-            <Mainnet market={mainnet} />
-          ) : (
-            <p className="panel p-7 text-soft">Live rates are not available right now.</p>
-          )}
+          <Fees />
         </Split>
         <Orders />
-        {decision && featured && (
+        {market && market.rate > 0 && (
           <Split
             flip
+            title="It asks around before it trades"
+            text={
+              <>
+                <p>
+                  One wrong price can empty a strategy. So before the contract puts money on an
+                  exchange, that exchange has to agree with an outside price feed, and so does at
+                  least one other exchange. If they disagree, nothing moves.
+                </p>
+                <p>
+                  Price gaps work the other way round: the difference is the point. There the
+                  contract checks the result, and cancels the whole trade unless it ended with a
+                  profit.
+                </p>
+              </>
+            }
+          >
+            <Prices market={market} />
+          </Split>
+        )}
+        {open.length > 0 && <Picks strategies={open} />}
+        {decision && featured && (
+          <Split
             title="Every move comes with its reason"
             text={
               <>
                 <p>
-                  The agent writes down why, and what it expects to earn. In the same transaction
-                  the contract reads every pool for itself and stores what it saw, so the agent
-                  cannot make up the numbers.
+                  The AI writes down why, and what it expects to earn. In the same transaction the
+                  contract reads every pool for itself and stores what it saw, so the AI cannot make
+                  up the numbers.
                 </p>
                 <p>
                   Press the button to run the decision again in your own browser and see if you get
@@ -321,39 +413,41 @@ export default async function Home() {
             </div>
           </Split>
         )}
-        {open.length > 0 && <Picks strategies={open} />}
         <Split
-          title="No profit, no fee"
+          flip
+          title="Rates move all day. You have better things to do."
           text={
             <>
               <p>
-                Joining is free, leaving is free, and there is no yearly charge. The creator and
-                Supercargo take a share of what you gain, when you take it out.
+                The same dollar earns different amounts in different pools, and the best one keeps
+                changing. Keeping up by hand means watching charts and paying fees for moves that
+                turn out not to matter.
               </p>
-              <p>If you leave with less than you put in, you pay nothing.</p>
+              <p>
+                The AI reads every market straight from the ledger, works out what each possible mix
+                would earn, and moves only when the gain is worth it.
+              </p>
             </>
           }
         >
-          <Fees />
+          {mainnet ? (
+            <Mainnet market={mainnet} />
+          ) : (
+            <p className="panel p-7 text-soft">Live rates are not available right now.</p>
+          )}
         </Split>
         <section className="bg-sun">
           <div className="shell grid items-center gap-x-16 gap-y-10 py-16 sm:py-24 lg:grid-cols-2">
             <div>
-              <h2 className="text-[32px] sm:text-[44px]">Good at this? Let others join you.</h2>
+              <h2 className="text-[32px] sm:text-[44px]">Or let your own AI do it</h2>
               <p className="mt-5 max-w-[52ch] text-[18px]">
-                Publish a strategy, put in the first deposit, and keep up to 30% of the profit you
-                make for everyone who joins. Do it here in a minute, or let your own AI do it.
+                Connect Claude, or any assistant that supports MCP, and it can compare strategies,
+                check their reasoning, build a new one, and prepare a deposit for you to sign.
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 <Link
-                  href="/app/new"
-                  className="inline-flex min-h-12 items-center rounded-lg bg-ink px-6 font-semibold text-white hover:bg-sea"
-                >
-                  Publish a strategy
-                </Link>
-                <Link
                   href="/agents"
-                  className="inline-flex min-h-12 items-center rounded-lg border border-ink px-6 font-semibold hover:bg-ink hover:text-white"
+                  className="inline-flex min-h-12 items-center rounded-lg bg-ink px-6 font-semibold text-white hover:bg-sea"
                 >
                   Connect your AI
                 </Link>

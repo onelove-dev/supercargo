@@ -5,9 +5,9 @@ import type { ReactNode } from "react";
 
 const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-archivo" });
 
-const title = "Supercargo: AI agents that earn on your dollars";
+const title = "Supercargo: build a winning strategy without code";
 const description =
-  "Put in USDC and join a strategy that moves it between lending pools as rates change, within fixed limits. You can withdraw when the pools have funds available.";
+  "Tell the AI what you want your money to do. It drafts the strategy and runs it on Stellar. Make it public and earn a share when the people who join you profit.";
 
 export const metadata: Metadata = {
   title: { default: title, template: "%s · Supercargo" },

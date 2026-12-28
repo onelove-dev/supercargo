@@ -2,18 +2,21 @@
 
 import {
   AGENT,
-  type AssetInfo,
   afterFees,
   assessRisk,
+  assetOf,
   buildPublish,
   decide,
-  type Limits,
+  limitsOf,
   type Market,
   marketFor,
   observe,
   otherAsset,
+  type Recipe,
+  STYLES,
+  type Style,
   send,
-  USDC,
+  tidy,
   venueName,
   XLM,
 } from "@supercargo/sdk";
@@ -23,6 +26,7 @@ import { explainError } from "@/lib/errors";
 import { percent } from "@/lib/format";
 import { refreshLedger } from "@/lib/refresh";
 import { ConnectChoices, TestMoney } from "./account";
+import { Chat } from "./chat";
 import { TestnetNote } from "./chrome";
 import { NameFlags } from "./flag";
 import { RiskLabel } from "./risk";
@@ -30,36 +34,71 @@ import { useWallet } from "./wallet";
 
 const PROTOCOL_FEE_BPS = 200;
 
-const STYLES = {
-  lend: {
-    title: "Lend only",
-    text: () => "Splits the money between pools. Never borrows.",
-    limits: { maxWeightBps: 7_000, maxLtvBps: 0 },
-  },
-  carry: {
-    title: "Lend and carry",
-    text: (other: string) =>
-      `May also borrow ${other} where it is cheap and lend it where it pays more. More risk.`,
-    limits: { maxWeightBps: 7_000, maxLtvBps: 4_000 },
-  },
-} satisfies Record<string, { title: string; text: (other: string) => string; limits: Limits }>;
+const TEMPLATES: Record<Style, string> = {
+  lend: "Lend only",
+  carry: "Lend and borrow",
+  liquidity: "Lend and earn trading fees",
+  arbitrage: "Lend and trade price gaps",
+};
 
-type Style = keyof typeof STYLES;
+const START: Recipe = { name: "", asset: "USDC", feePercent: 10, ...STYLES.lend };
+
+function Slider({
+  id,
+  label,
+  hint,
+  value,
+  shown,
+  onChange,
+  ...range
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  value: number;
+  shown: string;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="grid content-start gap-1">
+      <label htmlFor={id} className="flex justify-between gap-3 font-semibold">
+        {label} <span className="tabular-nums">{shown}</span>
+      </label>
+      <input
+        id={id}
+        type="range"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="h-11 w-full accent-signal"
+        aria-describedby={`${id}-hint`}
+        {...range}
+      />
+      <p id={`${id}-hint`} className="text-[14px] text-soft">
+        {hint}
+      </p>
+    </div>
+  );
+}
 
 export function Publish({ market: live }: { market: Market }) {
   const { signer, xlm, usdc, refresh } = useWallet();
   const router = useRouter();
-  const [name, setName] = useState("");
-  const [style, setStyle] = useState<Style>("lend");
-  const [asset, setAsset] = useState<AssetInfo>(USDC);
+  const [recipe, setRecipe] = useState<Recipe>(START);
   const [bond, setBond] = useState("20");
-  const [fee, setFee] = useState(10);
   const [hosted, setHosted] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const deposit = Number(bond);
-  const { limits } = STYLES[style];
+  const { name, feePercent: fee } = recipe;
+  const asset = assetOf(recipe);
+  const limits = useMemo(() => limitsOf(recipe), [recipe]);
+  // Every change goes through the same rules as a draft from the AI.
+  const change = (part: Partial<Recipe>) =>
+    setRecipe((r) => ({ ...tidy({ ...r, ...part }), name: part.name ?? r.name }));
   const market = useMemo(() => marketFor(live, { asset: asset.address }), [live, asset]);
   const other = otherAsset(asset.address).symbol;
   const draft = useMemo(() => {
@@ -112,68 +151,154 @@ export function Publish({ market: live }: { market: Market }) {
 
   const choice =
     "flex cursor-pointer gap-3 rounded-lg border border-line p-4 has-checked:border-signal has-checked:bg-signal/5 has-focus-visible:outline-2 has-focus-visible:outline-signal";
+  const { minLiquidityPercent: least, maxLiquidityPercent: most } = recipe;
   return (
     <div className="grid items-start gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_380px]">
       <form
-        className="grid max-w-[620px] gap-8"
+        className="grid min-w-0 max-w-[680px] gap-9"
         onSubmit={(e) => {
           e.preventDefault();
           void publish();
         }}
       >
         <div>
-          <h1 className="text-[38px] sm:text-[46px]">Publish a strategy</h1>
+          <h1 className="text-[38px] sm:text-[46px]">Build a strategy</h1>
           <p className="mt-3 text-[17px] text-soft">
-            You make the first deposit, others can join, and you earn a share of their profit. The
-            rules are fixed once you publish.
+            Say what you want in your own words. The AI reads the live markets and drafts it, you
+            change what you like, and the rules are fixed once you publish.
           </p>
         </div>
-        <div className="grid gap-2">
-          <label htmlFor="name" className="font-semibold">
-            Name
-          </label>
-          <input
-            id="name"
-            className="field"
-            maxLength={32}
-            autoComplete="off"
-            placeholder="Quiet Harbour"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
+        <div className="grid gap-3">
+          <Chat recipe={recipe} onRecipe={setRecipe} />
+          <div className="flex flex-wrap items-center gap-2 text-[15px]">
+            <span className="mr-1 text-soft">Or start from</span>
+            {(Object.keys(TEMPLATES) as Style[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className="min-h-11 rounded-lg border border-line px-3.5 hover:border-ink"
+                onClick={() => change(STYLES[key])}
+              >
+                {TEMPLATES[key]}
+              </button>
+            ))}
+          </div>
         </div>
-        <fieldset className="grid gap-2.5 sm:grid-cols-2">
-          <legend className="mb-2 font-semibold">What do people put in?</legend>
-          {[USDC, XLM].map((a) => (
-            <label key={a.symbol} className={choice}>
+        <fieldset className="grid gap-7">
+          <legend className="mb-5 text-[24px] font-bold tracking-tight">The rules</legend>
+          <div className="grid gap-6 sm:grid-cols-2">
+            <div className="grid content-start gap-2">
+              <label htmlFor="name" className="font-semibold">
+                Name
+              </label>
               <input
-                type="radio"
-                name="asset"
-                className="mt-1 size-4 accent-signal"
-                checked={asset === a}
-                onChange={() => setAsset(a)}
+                id="name"
+                className="field"
+                maxLength={32}
+                autoComplete="off"
+                placeholder="Quiet Harbour"
+                value={name}
+                onChange={(e) => change({ name: e.target.value })}
               />
-              <b className="font-semibold">{a.symbol}</b>
-            </label>
-          ))}
-        </fieldset>
-        <fieldset className="grid gap-2.5">
-          <legend className="mb-2 font-semibold">What may it do?</legend>
-          {(Object.keys(STYLES) as Style[]).map((key) => (
-            <label key={key} className={choice}>
-              <input
-                type="radio"
-                name="style"
-                className="mt-1 size-4 accent-signal"
-                checked={style === key}
-                onChange={() => setStyle(key)}
+            </div>
+            <fieldset>
+              <legend className="mb-2 font-semibold">People put in</legend>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(["USDC", "XLM"] as const).map((symbol) => (
+                  <label
+                    key={symbol}
+                    className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-line px-4 has-checked:border-signal has-checked:bg-signal/5 has-focus-visible:outline-2 has-focus-visible:outline-signal"
+                  >
+                    <input
+                      type="radio"
+                      name="asset"
+                      className="size-4 accent-signal"
+                      checked={recipe.asset === symbol}
+                      onChange={() => change({ asset: symbol })}
+                    />
+                    {symbol}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+          <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
+            <Slider
+              id="pool"
+              label="Most in one lending pool"
+              hint="Lower spreads the money out more."
+              value={recipe.maxPoolPercent}
+              shown={`${recipe.maxPoolPercent}%`}
+              min={50}
+              max={100}
+              step={5}
+              onChange={(maxPoolPercent) => change({ maxPoolPercent })}
+            />
+            <Slider
+              id="borrow"
+              label={`Most ${other} it may borrow`}
+              hint={
+                least > 0
+                  ? "Not possible while some money must earn trading fees."
+                  : "To lend where it pays more than the loan costs. Adds risk."
+              }
+              value={recipe.maxBorrowPercent}
+              shown={recipe.maxBorrowPercent === 0 ? "Nothing" : `${recipe.maxBorrowPercent}%`}
+              min={0}
+              max={40}
+              step={5}
+              onChange={(maxBorrowPercent) =>
+                change({
+                  maxBorrowPercent,
+                  ...(maxBorrowPercent > 0 && { minLiquidityPercent: 0 }),
+                })
+              }
+            />
+            <Slider
+              id="liquidity"
+              label="Most earning trading fees"
+              hint={`Kept in exchange pools, half as ${other}. Loses if ${other} falls.`}
+              value={most}
+              shown={most === 0 ? "Nothing" : `${most}%`}
+              min={0}
+              max={80}
+              step={10}
+              onChange={(maxLiquidityPercent) => change({ maxLiquidityPercent })}
+            />
+            {most > 0 && (
+              <Slider
+                id="liquidity-least"
+                label="And at least"
+                hint="0% lets the agent stay out when lending pays more."
+                value={least}
+                shown={`${least}%`}
+                min={0}
+                max={80}
+                step={10}
+                onChange={(minLiquidityPercent) =>
+                  change({
+                    minLiquidityPercent,
+                    maxLiquidityPercent: Math.max(most, minLiquidityPercent),
+                  })
+                }
               />
-              <span>
-                <b className="font-semibold">{STYLES[key].title}</b>
-                <span className="block text-[15px] text-soft">{STYLES[key].text(other)}</span>
+            )}
+          </div>
+          <label className={choice}>
+            <input
+              type="checkbox"
+              className="mt-1 size-4 accent-signal"
+              checked={recipe.arbitrage}
+              onChange={(e) => change({ arbitrage: e.target.checked })}
+            />
+            <span>
+              <b className="font-semibold">Trade price gaps</b>
+              <span className="block text-[15px] text-soft">
+                Buy on one exchange and sell on another in a single step. The contract cancels the
+                trade unless it ends with a profit.
               </span>
-            </label>
-          ))}
+            </span>
+          </label>
         </fieldset>
         <div className="grid gap-6 sm:grid-cols-2">
           <div className="grid content-start gap-2">
@@ -204,9 +329,10 @@ export function Publish({ market: live }: { market: Market }) {
               min={0}
               max={30}
               value={fee}
-              onChange={(e) => setFee(Number(e.target.value))}
+              onChange={(e) => change({ feePercent: Number(e.target.value) })}
               className="h-12 accent-signal"
             />
+            <p className="text-[14px] text-soft">What you earn when the people who join do.</p>
           </div>
         </div>
         <fieldset className="grid gap-2.5">
@@ -222,7 +348,7 @@ export function Publish({ market: live }: { market: Market }) {
             <span>
               <b className="font-semibold">Supercargo’s agent</b>
               <span className="block text-[15px] text-soft">
-                It checks the pools every ten minutes and moves when it pays.
+                It checks the markets every ten minutes and acts when it pays.
               </span>
             </span>
           </label>
@@ -237,7 +363,7 @@ export function Publish({ market: live }: { market: Market }) {
             <span>
               <b className="font-semibold">Your own agent</b>
               <span className="block text-[15px] text-soft">
-                Only your key can move the money between pools. You run the agent.
+                Only your key can move the money within the rules. You run the agent.
               </span>
             </span>
           </label>
@@ -258,7 +384,7 @@ export function Publish({ market: live }: { market: Market }) {
       <aside className="panel p-6 lg:sticky lg:top-[92px]">
         <div className="flex items-center gap-3">
           <NameFlags name={name || "Quiet Harbour"} size={34} />
-          <h2 className="text-[21px]">{name || "Your strategy"}</h2>
+          <h2 className="min-w-0 text-[21px] break-words">{name || "Your strategy"}</h2>
         </div>
         {draft ? (
           <>
@@ -271,12 +397,24 @@ export function Publish({ market: live }: { market: Market }) {
             </div>
             <h3 className="mt-6 text-[17px]">Opening plan</h3>
             <ul className="mt-2 grid gap-1.5 text-[15px]">
-              {draft.plan.weightsBps.map((w, i) => (
-                <li key={market.venues[i]?.address} className="flex justify-between">
-                  <span>Lend in {venueName(market.venues[i]?.address ?? "")}</span>
-                  <span className="tabular-nums">{w / 100}%</span>
-                </li>
-              ))}
+              {draft.plan.weightsBps.map(
+                (w, i) =>
+                  w > 0 && (
+                    <li key={market.venues[i]?.address} className="flex justify-between">
+                      <span>Lend in {venueName(market.venues[i]?.address ?? "")}</span>
+                      <span className="tabular-nums">{w / 100}%</span>
+                    </li>
+                  ),
+              )}
+              {draft.plan.liquidityBps.map(
+                (w, i) =>
+                  w > 0 && (
+                    <li key={market.exchanges[i]?.address} className="flex justify-between">
+                      <span>Trading fees on {market.exchanges[i]?.name}</span>
+                      <span className="tabular-nums">{w / 100}%</span>
+                    </li>
+                  ),
+              )}
               {draft.plan.carry && (
                 <li className="flex justify-between">
                   <span>Borrow {other} against it</span>
@@ -284,14 +422,22 @@ export function Publish({ market: live }: { market: Market }) {
                 </li>
               )}
             </ul>
+            {recipe.arbitrage && (
+              <p className="mt-3 text-[15px]">
+                Price gaps come on top. Nobody can say how often, so they are not in the rate.
+              </p>
+            )}
             <p className="mt-4 text-[14px] text-soft">
-              Worked out from the live rates in {market.venues.length} pools. It is worked out again
-              when you publish.
+              Worked out from live rates and prices. Trading fees are an estimate. It is worked out
+              again when you publish.
             </p>
             <TestnetNote className="mt-4 border-t border-line pt-4" />
           </>
         ) : (
-          <p className="mt-4 text-soft">No plan fits these rules in the current market.</p>
+          <p className="mt-4 text-soft">
+            No plan fits these rules right now. Ask for less in exchange pools, or allow more in one
+            lending pool.
+          </p>
         )}
       </aside>
     </div>

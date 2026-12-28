@@ -2,7 +2,7 @@ import { isOpen, type Market, rank, supplyApr } from "@supercargo/sdk";
 import { percent } from "@/lib/format";
 
 const EXAMPLE = 1_000;
-const LEND_ONLY = { maxWeightBps: 7_000, maxLtvBps: 0 };
+const LEND_ONLY = { maxWeightBps: 7_000, maxLtvBps: 0, trading: null };
 
 const millions = (n: number) =>
   n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)} million` : `$${Math.round(n / 1_000)} thousand`;

@@ -8,10 +8,15 @@ export const dollarsFirst = (a: Strategy, b: Strategy) =>
 
 /** What a strategy does, in a few words. */
 export function describe(s: Pick<Strategy, "asset" | "limits">): string {
-  const base = symbolOf(s);
-  return s.limits.maxLtvBps > 0
-    ? `Lends ${base}, may borrow some ${otherAsset(s.asset).symbol}`
-    : `Lends ${base} only`;
+  const other = otherAsset(s.asset).symbol;
+  const { maxLtvBps, trading } = s.limits;
+  const also = [
+    maxLtvBps > 0 && `may borrow some ${other}`,
+    trading && trading.maxLiquidityBps > 0 && "earns trading fees",
+    trading?.arbitrage && "trades price gaps",
+  ].filter(Boolean);
+  const lends = `Lends ${symbolOf(s)}`;
+  return also.length > 0 ? [lends, ...also].join(", ") : `${lends} only`;
 }
 
 /** "anthropic/claude-opus-5.6" becomes "Claude Opus 5.6". */

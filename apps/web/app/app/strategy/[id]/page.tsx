@@ -11,7 +11,7 @@ import { RiskReasons } from "@/components/risk";
 import { Trade } from "@/components/trade";
 import { loadStrategy } from "@/lib/data";
 import { describe, symbolOf } from "@/lib/describe";
-import { amount, percent, shorten, signed } from "@/lib/format";
+import { ago, amount, percent, shorten, signed } from "@/lib/format";
 
 export const revalidate = 20;
 
@@ -54,20 +54,34 @@ export default async function StrategyPage({ params }: Props) {
   const page = await loadStrategy((await params).id);
   if (page === undefined) notFound();
   if (page === null) return <Unreachable />;
-  const { strategy: s, decisions } = page;
+  const { strategy: s, decisions, trades } = page;
   const figures = [
     ["Yearly rate now, after fees", percent(s.apr)],
     ["Since launch", signed(s.sharePrice - 1)],
     ["Holds", `${amount(s.value, 0)} ${symbolOf(s)}`],
     ["Members", String(s.members)],
   ];
+  const { trading } = s.limits;
   const rules: [string, ReactNode][] = [
-    ["Pools it may use", s.venues.map(venueName).join(" and ")],
+    ["Lending pools it may use", s.venues.map(venueName).join(" and ")],
     ["Most in one pool", `${s.limits.maxWeightBps / 100}%`],
     [
       "Most it may borrow",
       s.limits.maxLtvBps > 0 ? `${s.limits.maxLtvBps / 100}% of its collateral` : "Nothing",
     ],
+    ...(trading
+      ? ([
+          ["Exchanges it may use", s.exchanges.map(venueName).join(", ")],
+          [
+            "Share earning trading fees",
+            trading.maxLiquidityBps > 0
+              ? `${trading.minLiquidityBps / 100}% to ${trading.maxLiquidityBps / 100}%`
+              : "None",
+          ],
+          ["Price gaps", trading.arbitrage ? "Only when it ends with a profit" : "Not traded"],
+          ["Furthest from the outside price", `${trading.maxGapBps / 100}%`],
+        ] satisfies [string, ReactNode][])
+      : []),
     ["Shortest time between moves", minutes(s.cooldown)],
     [
       "Share of your profit",
@@ -117,6 +131,41 @@ export default async function StrategyPage({ params }: Props) {
         <Section title="Growth of one share">
           <PriceChart history={s.history} />
         </Section>
+        {trading?.arbitrage && (
+          <Section title="Price gaps it traded">
+            {trades.length === 0 ? (
+              <p className="text-soft">
+                None yet. It trades only when a gap is worth more than the fees.
+              </p>
+            ) : (
+              <>
+                <p className="mb-4">
+                  {s.trades} {s.trades === 1 ? "trade" : "trades"} so far, worth{" "}
+                  <b className="tabular-nums">
+                    {amount(s.tradeProfit)} {symbolOf(s)}
+                  </b>
+                  . On the test network prices drift much further apart than real ones do.
+                </p>
+                <ul>
+                  {trades.slice(0, 5).map((t) => (
+                    <li
+                      key={`${t.time}-${t.amount}`}
+                      className="flex justify-between gap-4 border-t border-line py-3"
+                    >
+                      <span>
+                        Bought on {t.buy}, sold on {t.sell}
+                        <span className="block text-[14px] text-soft" suppressHydrationWarning>
+                          With {amount(t.amount)} {symbolOf(s)}, {ago(t.time)}
+                        </span>
+                      </span>
+                      <b className="text-gain tabular-nums">+{amount(t.profit)}</b>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Section>
+        )}
         <Section title="Every move, and the reason for it">
           <Decisions decisions={decisions} limits={s.limits} />
         </Section>
@@ -133,9 +182,9 @@ export default async function StrategyPage({ params }: Props) {
             ))}
           </dl>
           <p className="mt-4 text-[15px] text-soft">
-            The agent can move money between these pools and nowhere else. It has no way to
-            withdraw. The creator can hand the agent’s job to another key, or close the strategy to
-            new deposits. Withdrawals depend on funds available in the pools.
+            The agent can use these pools{trading ? " and exchanges" : ""} and nothing else. It has
+            no way to withdraw. The creator can hand the agent’s job to another key, or close the
+            strategy to new deposits. Withdrawals depend on funds available in the pools.
           </p>
         </Section>
       </div>

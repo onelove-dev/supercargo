@@ -8,6 +8,8 @@ const CONTRACT: Record<string, string> = {
   8: "That would leave too little behind. Take everything out instead.",
   9: "The creator's first deposit stays in while the strategy is open and other members hold shares.",
   12: "The price feed is out of date. Try again when it updates.",
+  17: "The exchanges disagree about the price right now, so the contract will not trade. Try again later.",
+  19: "That trade would not have ended with a profit, so nothing happened.",
   15: "There is nothing to collect.",
 };
 

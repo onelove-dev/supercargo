@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/app", label: "Strategies" },
   { href: "/app/portfolio", label: "Your money" },
-  { href: "/app/new", label: "Publish" },
+  { href: "/app/new", label: "Build" },
 ];
 
 export function AppNav() {

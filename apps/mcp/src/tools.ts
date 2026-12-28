@@ -14,17 +14,21 @@ import {
   getHolding,
   getStrategy,
   isStrategy,
-  type Limits,
+  limitsOf,
   listStrategies,
   marketFor,
   NETWORK,
   observe,
   otherAsset,
+  priceGap,
+  type Recipe,
   type Signer,
+  STYLES,
   type Strategy,
   send,
   submitSigned,
   supplyApr,
+  tidy,
   toUnits,
   USDC,
   utilisation,
@@ -47,22 +51,26 @@ export interface ToolOptions {
 const Account = z.string().regex(/^G[A-Z2-7]{55}$/, "A Stellar account starts with G");
 const StrategyId = z.string().regex(/^C[A-Z2-7]{55}$/, "A strategy id starts with C");
 const Amount = z.number().positive().max(1_000_000_000);
-const Style = z.enum(["lend", "carry"]);
+const Style = z.enum(["lend", "carry", "liquidity", "arbitrage"]);
 const ASSETS = { USDC, XLM };
 const symbolOf = (s: Pick<Strategy, "asset">) => assetInfo(s.asset).symbol;
 
 const percent = (n: number | null) => (n === null ? null : `${(n * 100).toFixed(2)}%`);
 const time = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-const limitsFor = (style: z.infer<typeof Style>): Limits => ({
-  maxWeightBps: 7_000,
-  maxLtvBps: style === "carry" ? 4_000 : 0,
-});
-
-function describePlan({ plan, venues, asset }: Pick<Strategy, "plan" | "venues" | "asset">) {
+function describePlan({
+  plan,
+  venues,
+  exchanges,
+  asset,
+}: Pick<Strategy, "plan" | "venues" | "exchanges" | "asset">) {
   const name = (i: number) => venueName(venues[i] ?? "");
   return {
     lend: plan.weightsBps.map((w, i) => ({ venue: name(i), share: `${w / 100}%` })),
+    exchangeLiquidity: plan.liquidityBps.map((w, i) => ({
+      exchange: venueName(exchanges[i] ?? ""),
+      share: `${w / 100}%`,
+    })),
     carry: plan.carry && {
       asset: otherAsset(asset).symbol,
       borrowIn: name(plan.carry.borrowFrom),
@@ -87,6 +95,8 @@ function summary(s: Strategy, siteUrl: string) {
     creatorShareOfProfit: `${s.creatorFeeBps / 100}%`,
     supercargoShareOfProfit: `${s.protocolFeeBps / 100}%`,
     canBorrow: s.limits.maxLtvBps > 0,
+    providesLiquidity: (s.limits.trading?.maxLiquidityBps ?? 0) > 0,
+    arbitrages: s.limits.trading?.arbitrage ?? false,
     risk: s.risk,
     url: `${siteUrl}/app/strategy/${s.id}`,
   };
@@ -164,7 +174,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
 
   tool(
     "get_market",
-    "Live lending and borrowing rates in every pool a strategy can use, from the Stellar ledger.",
+    "Live rates in every lending pool and prices on every exchange a strategy can use, from the Stellar ledger.",
     z.object({}),
     true,
     async () => {
@@ -184,6 +194,14 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
           address: v.address,
           xlm: asset(v.base),
           usdc: asset(v.quote),
+        })),
+        exchanges: market.exchanges.map((x) => ({
+          name: x.name,
+          address: x.address,
+          usdcPerXlm: x.quote / x.base,
+          // `market` is seen from XLM, so turn the gap around.
+          differenceFromReferencePrice: percent(1 / (1 + priceGap(market, x)) - 1),
+          yearlyTradingFeesEstimate: percent(x.feeApr),
         })),
       };
     },
@@ -210,11 +228,16 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
         limits: {
           mostInOneVenue: `${s.limits.maxWeightBps / 100}%`,
           mostDebtAgainstCollateral: `${s.limits.maxLtvBps / 100}%`,
+          exchangeLiquidity: s.limits.trading
+            ? `${s.limits.trading.minLiquidityBps / 100}% to ${s.limits.trading.maxLiquidityBps / 100}%`
+            : "none",
           secondsBetweenMoves: s.cooldown,
         },
         plan: describePlan(s),
         debt: s.debt,
         debtLentOnward: s.lent,
+        arbitrageTrades: s.trades,
+        arbitrageProfit: s.tradeProfit,
         debtAsset: s.quote && assetInfo(s.quote).symbol,
         creator: s.creator,
         operator: s.operator,
@@ -276,19 +299,31 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     },
   );
 
+  const Percent = z.number().min(0).max(100);
   const Draft = z.object({
     asset: z.enum(["USDC", "XLM"]).default("USDC").describe("What people deposit"),
-    style: Style.describe('"lend" only lends. "carry" also borrows the other asset to lend it.'),
+    style: Style.describe(
+      'Where to start. "lend" only lends. "carry" may borrow the other asset to lend it. "liquidity" keeps 30-60% as exchange liquidity. "arbitrage" lends and trades price gaps. The options below change it.',
+    ),
+    maxPoolPercent: Percent.optional().describe("Most of the money in one lending pool, 50-100"),
+    maxBorrowPercent: Percent.optional().describe("Most debt against collateral, 0-40"),
+    minLiquidityPercent: Percent.optional().describe("Least kept as exchange liquidity, 0-80"),
+    maxLiquidityPercent: Percent.optional().describe("Most kept as exchange liquidity, 0-80"),
+    arbitrage: z.boolean().optional().describe("Trade price gaps, only when they end in profit"),
     amount: Amount.describe("First deposit, in that asset. Larger amounts move the rates."),
   });
-  const draft = async ({ asset, style, amount }: z.infer<typeof Draft>) => {
-    const market = marketFor(await observe(), { asset: ASSETS[asset].address });
-    return { market, decision: decide(market, limitsFor(style), amount) };
+  const recipeOf = ({ style, amount: _, ...over }: z.infer<typeof Draft>, name = "", fee = 0) => {
+    const given = Object.fromEntries(Object.entries(over).filter(([, v]) => v !== undefined));
+    return tidy({ ...STYLES[style], ...given, name, feePercent: fee } as Recipe);
+  };
+  const draft = async (input: z.infer<typeof Draft>) => {
+    const market = marketFor(await observe(), { asset: ASSETS[input.asset].address });
+    return { market, decision: decide(market, limitsOf(recipeOf(input)), input.amount) };
   };
 
   tool(
     "propose_strategy",
-    "Work out the best plan for the market right now, without publishing anything.",
+    "Try out rules for a strategy: get the best plan they allow right now, without publishing anything.",
     Draft,
     true,
     async (input) => {
@@ -296,7 +331,13 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       const { plan, note, evidence } = decision;
       const venues = market.venues.map((v) => v.address);
       return {
-        plan: describePlan({ plan, venues, asset: market.base }),
+        rules: recipeOf(input),
+        plan: describePlan({
+          plan,
+          venues,
+          exchanges: market.exchanges.map((x) => x.address),
+          asset: market.base,
+        }),
         note,
         expectedYearlyReturnBeforeFees: percent(evidence.apr),
       };
@@ -324,7 +365,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       const terms = {
         name: input.name,
         asset: asset.address,
-        limits: limitsFor(input.style),
+        limits: limitsOf(recipeOf(input)),
         creatorFeeBps: Math.round(input.feePercent * 100),
         minDeposit: 1,
         cooldown: 600,
