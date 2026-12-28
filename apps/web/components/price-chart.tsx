@@ -9,6 +9,9 @@ const PAD = { top: 16, right: 12, bottom: 28, left: 64 };
 
 const when = (time: number) =>
   new Date(time * 1000).toLocaleString("en-GB", {
+    // The server and the browser must agree, so not the reader's own zone.
+    timeZone: "UTC",
+    timeZoneName: "short",
     day: "numeric",
     month: "short",
     hour: "2-digit",
