@@ -133,56 +133,52 @@ export async function mine(signer: Signer, market: Market): Promise<Strategy[]> 
 const percent = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(2)}%`);
 
 /**
- * One round: review every strategy, move the ones where it pays, then bring
- * track records up to date. The market is read once, because a hosted agent may
- * only make so many calls per round. Moves come first, so running out of calls
- * can only delay the bookkeeping.
+ * One round: review every strategy and act on the first one where it pays. If
+ * nothing does, add a point to the track record that needs it most.
+ *
+ * One transaction per round is on purpose. A hosted agent may only make so many
+ * calls each time it runs, and our own move changes the rates that the next
+ * decision would rest on. A strategy that just moved has to pause, so the
+ * others get their turn in the following rounds.
  */
 export async function tend(signer: Signer, log: (line: string) => void): Promise<void> {
-  // One strategy in trouble must not stop the others from being looked after.
-  const attempt = async (s: Strategy, work: () => Promise<void>) => {
+  const market = await observe();
+  const strategies = await mine(signer, market);
+  for (const s of strategies) {
+    // One strategy in trouble must not stop the others from being looked after.
     try {
-      await work();
+      if (await act(s, market, signer, log)) return;
     } catch (error) {
       log(`${s.name}: will try again, ${(error as Error).message}`);
     }
-  };
-
-  let market = await observe();
-  let moved = false;
-  const quiet: Strategy[] = [];
-  for (const s of await mine(signer, market)) {
-    await attempt(s, async () => {
-      // Our own move changed the rates, so look again before the next decision.
-      if (moved) market = await observe();
-      moved = false;
-      const r = await review(s, market);
-      log(`${s.name}: earning ${percent(r.now)}, best plan ${percent(r.next)}, ${r.action}`);
-      if (r.action === "rebalance" && r.decision) {
-        moved = true;
-        const { hash } = await rebalance(s, r.decision, signer);
-        log(r.decision.note);
-        log(explorerUrl("tx", hash));
-        return;
-      }
-      const found = await chance(s, market);
-      if (found) {
-        moved = true;
-        const { result, hash } = await perform(() => buildArbitrage(s, found, signer));
-        log(`${s.name}: arbitrage with ${found.amount.toFixed(2)} made ${fromUnits(result)}`);
-        log(explorerUrl("tx", hash));
-        return;
-      }
-      quiet.push(s);
-    });
   }
 
-  for (const s of quiet) {
-    const recorded = s.history.at(-1)?.time ?? 0;
-    if (Date.now() / 1000 - recorded < CHECKPOINT_EVERY) continue;
-    await attempt(s, async () => {
-      await checkpoint(s.id, signer);
-      log(`${s.name}: added a point to the track record`);
-    });
+  const recorded = (s: Strategy) => s.history.at(-1)?.time ?? 0;
+  const [oldest] = strategies.sort((a, b) => recorded(a) - recorded(b));
+  if (!oldest || Date.now() / 1000 - recorded(oldest) < CHECKPOINT_EVERY) return;
+  await checkpoint(oldest.id, signer);
+  log(`${oldest.name}: added a point to the track record`);
+}
+
+/** Do what is best for one strategy now. `true` if that took a transaction. */
+async function act(
+  s: Strategy,
+  market: Market,
+  signer: Signer,
+  log: (line: string) => void,
+): Promise<boolean> {
+  const r = await review(s, market);
+  log(`${s.name}: earning ${percent(r.now)}, best plan ${percent(r.next)}, ${r.action}`);
+  if (r.action === "rebalance" && r.decision) {
+    const { hash } = await rebalance(s, r.decision, signer);
+    log(r.decision.note);
+    log(explorerUrl("tx", hash));
+    return true;
   }
+  const found = await chance(s, market);
+  if (!found) return false;
+  const { result, hash } = await perform(() => buildArbitrage(s, found, signer));
+  log(`${s.name}: arbitrage with ${found.amount.toFixed(2)} made ${fromUnits(result)}`);
+  log(explorerUrl("tx", hash));
+  return true;
 }

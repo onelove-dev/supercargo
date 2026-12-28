@@ -102,7 +102,7 @@ function Orders() {
   ];
   const cannot = [
     "Send your money to anyone",
-    "Trade at a price the outside world does not confirm",
+    "Move into an exchange whose price nothing else confirms",
     "Change the rules or the fees after you join",
     "Block a withdrawal",
   ];
@@ -158,7 +158,7 @@ const STEPS = [
   ],
   [
     "Publish it",
-    "Put in the first deposit and your strategy goes live as its own contract on Stellar. The AI checks the markets every ten minutes and acts when it pays.",
+    "Put in the first deposit and your strategy goes live as its own contract on Stellar. Our agent checks the markets every ten minutes and acts when it pays.",
   ],
   [
     "Let others join",

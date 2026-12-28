@@ -154,13 +154,7 @@ export function Publish({ market: live }: { market: Market }) {
   const { minLiquidityPercent: least, maxLiquidityPercent: most } = recipe;
   return (
     <div className="grid items-start gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_380px]">
-      <form
-        className="grid min-w-0 max-w-[680px] gap-9"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void publish();
-        }}
-      >
+      <div className="grid min-w-0 max-w-[680px] gap-9">
         <div>
           <h1 className="text-[38px] sm:text-[46px]">Build a strategy</h1>
           <p className="mt-3 text-[17px] text-soft">
@@ -184,203 +178,211 @@ export function Publish({ market: live }: { market: Market }) {
             ))}
           </div>
         </div>
-        <fieldset className="grid gap-7">
-          <legend className="mb-5 text-[24px] font-bold tracking-tight">The rules</legend>
-          <div className="grid gap-6 sm:grid-cols-2">
-            <div className="grid content-start gap-2">
-              <label htmlFor="name" className="font-semibold">
-                Name
-              </label>
-              <input
-                id="name"
-                className="field"
-                maxLength={32}
-                autoComplete="off"
-                placeholder="Quiet Harbour"
-                value={name}
-                onChange={(e) => change({ name: e.target.value })}
-              />
-            </div>
-            <fieldset>
-              <legend className="mb-2 font-semibold">People put in</legend>
-              <div className="grid grid-cols-2 gap-2.5">
-                {(["USDC", "XLM"] as const).map((symbol) => (
-                  <label
-                    key={symbol}
-                    className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-line px-4 has-checked:border-signal has-checked:bg-signal/5 has-focus-visible:outline-2 has-focus-visible:outline-signal"
-                  >
-                    <input
-                      type="radio"
-                      name="asset"
-                      className="size-4 accent-signal"
-                      checked={recipe.asset === symbol}
-                      onChange={() => change({ asset: symbol })}
-                    />
-                    {symbol}
-                  </label>
-                ))}
+        <form
+          className="grid gap-9"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void publish();
+          }}
+        >
+          <fieldset className="grid gap-7">
+            <legend className="mb-5 text-[24px] font-bold tracking-tight">The rules</legend>
+            <div className="grid gap-6 sm:grid-cols-2">
+              <div className="grid content-start gap-2">
+                <label htmlFor="name" className="font-semibold">
+                  Name
+                </label>
+                <input
+                  id="name"
+                  className="field"
+                  maxLength={32}
+                  autoComplete="off"
+                  placeholder="Quiet Harbour"
+                  value={name}
+                  onChange={(e) => change({ name: e.target.value })}
+                />
               </div>
-            </fieldset>
-          </div>
-          <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
-            <Slider
-              id="pool"
-              label="Most in one lending pool"
-              hint="Lower spreads the money out more."
-              value={recipe.maxPoolPercent}
-              shown={`${recipe.maxPoolPercent}%`}
-              min={50}
-              max={100}
-              step={5}
-              onChange={(maxPoolPercent) => change({ maxPoolPercent })}
-            />
-            <Slider
-              id="borrow"
-              label={`Most ${other} it may borrow`}
-              hint={
-                least > 0
-                  ? "Not possible while some money must earn trading fees."
-                  : "To lend where it pays more than the loan costs. Adds risk."
-              }
-              value={recipe.maxBorrowPercent}
-              shown={recipe.maxBorrowPercent === 0 ? "Nothing" : `${recipe.maxBorrowPercent}%`}
-              min={0}
-              max={40}
-              step={5}
-              onChange={(maxBorrowPercent) =>
-                change({
-                  maxBorrowPercent,
-                  ...(maxBorrowPercent > 0 && { minLiquidityPercent: 0 }),
-                })
-              }
-            />
-            <Slider
-              id="liquidity"
-              label="Most earning trading fees"
-              hint={`Kept in exchange pools, half as ${other}. Loses if ${other} falls.`}
-              value={most}
-              shown={most === 0 ? "Nothing" : `${most}%`}
-              min={0}
-              max={80}
-              step={10}
-              onChange={(maxLiquidityPercent) => change({ maxLiquidityPercent })}
-            />
-            {most > 0 && (
+              <fieldset>
+                <legend className="mb-2 font-semibold">People put in</legend>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(["USDC", "XLM"] as const).map((symbol) => (
+                    <label
+                      key={symbol}
+                      className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-line px-4 has-checked:border-signal has-checked:bg-signal/5 has-focus-visible:outline-2 has-focus-visible:outline-signal"
+                    >
+                      <input
+                        type="radio"
+                        name="asset"
+                        className="size-4 accent-signal"
+                        checked={recipe.asset === symbol}
+                        onChange={() => change({ asset: symbol })}
+                      />
+                      {symbol}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+            <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
               <Slider
-                id="liquidity-least"
-                label="And at least"
-                hint="0% lets the agent stay out when lending pays more."
-                value={least}
-                shown={`${least}%`}
+                id="pool"
+                label="Most in one lending pool"
+                hint="Lower spreads the money out more."
+                value={recipe.maxPoolPercent}
+                shown={`${recipe.maxPoolPercent}%`}
+                min={50}
+                max={100}
+                step={5}
+                onChange={(maxPoolPercent) => change({ maxPoolPercent })}
+              />
+              <Slider
+                id="borrow"
+                label={`Most ${other} it may borrow`}
+                hint={
+                  least > 0
+                    ? "Not possible while some money must earn trading fees."
+                    : "To lend where it pays more than the loan costs. Adds risk."
+                }
+                value={recipe.maxBorrowPercent}
+                shown={recipe.maxBorrowPercent === 0 ? "Nothing" : `${recipe.maxBorrowPercent}%`}
                 min={0}
-                max={80}
-                step={10}
-                onChange={(minLiquidityPercent) =>
+                max={40}
+                step={5}
+                onChange={(maxBorrowPercent) =>
                   change({
-                    minLiquidityPercent,
-                    maxLiquidityPercent: Math.max(most, minLiquidityPercent),
+                    maxBorrowPercent,
+                    ...(maxBorrowPercent > 0 && { minLiquidityPercent: 0 }),
                   })
                 }
               />
-            )}
-          </div>
-          <label className={choice}>
-            <input
-              type="checkbox"
-              className="mt-1 size-4 accent-signal"
-              checked={recipe.arbitrage}
-              onChange={(e) => change({ arbitrage: e.target.checked })}
-            />
-            <span>
-              <b className="font-semibold">Trade price gaps</b>
-              <span className="block text-[15px] text-soft">
-                Buy on one exchange and sell on another in a single step. The contract cancels the
-                trade unless it ends with a profit.
+              <Slider
+                id="liquidity"
+                label="Most earning trading fees"
+                hint={`Kept in exchange pools, half as ${other}. Loses if ${other} falls.`}
+                value={most}
+                shown={most === 0 ? "Nothing" : `${most}%`}
+                min={0}
+                max={80}
+                step={10}
+                onChange={(maxLiquidityPercent) => change({ maxLiquidityPercent })}
+              />
+              {most > 0 && (
+                <Slider
+                  id="liquidity-least"
+                  label="And at least"
+                  hint="0% lets the agent stay out when lending pays more."
+                  value={least}
+                  shown={`${least}%`}
+                  min={0}
+                  max={80}
+                  step={10}
+                  onChange={(minLiquidityPercent) =>
+                    change({
+                      minLiquidityPercent,
+                      maxLiquidityPercent: Math.max(most, minLiquidityPercent),
+                    })
+                  }
+                />
+              )}
+            </div>
+            <label className={choice}>
+              <input
+                type="checkbox"
+                className="mt-1 size-4 accent-signal"
+                checked={recipe.arbitrage}
+                onChange={(e) => change({ arbitrage: e.target.checked })}
+              />
+              <span>
+                <b className="font-semibold">Trade price gaps</b>
+                <span className="block text-[15px] text-soft">
+                  Buy on one exchange and sell on another in a single step. The contract cancels the
+                  trade unless it ends with a profit.
+                </span>
               </span>
-            </span>
-          </label>
-        </fieldset>
-        <div className="grid gap-6 sm:grid-cols-2">
-          <div className="grid content-start gap-2">
-            <label htmlFor="bond" className="font-semibold">
-              Your first deposit, in {asset.symbol}
             </label>
-            <input
-              id="bond"
-              className="field tabular-nums"
-              inputMode="decimal"
-              value={bond}
-              onChange={(e) => /^\d*\.?\d{0,7}$/.test(e.target.value) && setBond(e.target.value)}
-            />
-            <p className={`text-[14px] ${short ? "text-alarm" : "text-soft"}`}>
-              {short
-                ? "That is more than this account can spare."
-                : "It stays in while the strategy is open and other members hold shares."}
+          </fieldset>
+          <div className="grid gap-6 sm:grid-cols-2">
+            <div className="grid content-start gap-2">
+              <label htmlFor="bond" className="font-semibold">
+                Your first deposit, in {asset.symbol}
+              </label>
+              <input
+                id="bond"
+                className="field tabular-nums"
+                inputMode="decimal"
+                value={bond}
+                onChange={(e) => /^\d*\.?\d{0,7}$/.test(e.target.value) && setBond(e.target.value)}
+              />
+              <p className={`text-[14px] ${short ? "text-alarm" : "text-soft"}`}>
+                {short
+                  ? "That is more than this account can spare."
+                  : "It stays in while the strategy is open and other members hold shares."}
+              </p>
+              {short && <TestMoney asset={asset} />}
+            </div>
+            <div className="grid content-start gap-2">
+              <label htmlFor="fee" className="flex justify-between font-semibold">
+                Your share of profit <span className="tabular-nums">{fee}%</span>
+              </label>
+              <input
+                id="fee"
+                type="range"
+                min={0}
+                max={30}
+                value={fee}
+                onChange={(e) => change({ feePercent: Number(e.target.value) })}
+                className="h-12 accent-signal"
+              />
+              <p className="text-[14px] text-soft">What you earn when the people who join do.</p>
+            </div>
+          </div>
+          <fieldset className="grid gap-2.5">
+            <legend className="mb-2 font-semibold">Who looks after it?</legend>
+            <label className={choice}>
+              <input
+                type="radio"
+                name="operator"
+                className="mt-1 size-4 accent-signal"
+                checked={hosted}
+                onChange={() => setHosted(true)}
+              />
+              <span>
+                <b className="font-semibold">Supercargo’s agent</b>
+                <span className="block text-[15px] text-soft">
+                  It checks the markets every ten minutes and acts when it pays.
+                </span>
+              </span>
+            </label>
+            <label className={choice}>
+              <input
+                type="radio"
+                name="operator"
+                className="mt-1 size-4 accent-signal"
+                checked={!hosted}
+                onChange={() => setHosted(false)}
+              />
+              <span>
+                <b className="font-semibold">Your own agent</b>
+                <span className="block text-[15px] text-soft">
+                  Only your key can move the money within the rules. You run the agent.
+                </span>
+              </span>
+            </label>
+          </fieldset>
+          {signer ? (
+            <button type="submit" className="button min-h-12" disabled={!ready || busy}>
+              {busy ? "Publishing…" : `Publish and put in ${bond || 0} ${asset.symbol}`}
+            </button>
+          ) : (
+            <ConnectChoices />
+          )}
+          {error && (
+            <p role="alert" className="rounded-lg bg-[#fdeceb] p-3 text-[15px]">
+              {error}
             </p>
-            {short && <TestMoney asset={asset} />}
-          </div>
-          <div className="grid content-start gap-2">
-            <label htmlFor="fee" className="flex justify-between font-semibold">
-              Your share of profit <span className="tabular-nums">{fee}%</span>
-            </label>
-            <input
-              id="fee"
-              type="range"
-              min={0}
-              max={30}
-              value={fee}
-              onChange={(e) => change({ feePercent: Number(e.target.value) })}
-              className="h-12 accent-signal"
-            />
-            <p className="text-[14px] text-soft">What you earn when the people who join do.</p>
-          </div>
-        </div>
-        <fieldset className="grid gap-2.5">
-          <legend className="mb-2 font-semibold">Who looks after it?</legend>
-          <label className={choice}>
-            <input
-              type="radio"
-              name="operator"
-              className="mt-1 size-4 accent-signal"
-              checked={hosted}
-              onChange={() => setHosted(true)}
-            />
-            <span>
-              <b className="font-semibold">Supercargo’s agent</b>
-              <span className="block text-[15px] text-soft">
-                It checks the markets every ten minutes and acts when it pays.
-              </span>
-            </span>
-          </label>
-          <label className={choice}>
-            <input
-              type="radio"
-              name="operator"
-              className="mt-1 size-4 accent-signal"
-              checked={!hosted}
-              onChange={() => setHosted(false)}
-            />
-            <span>
-              <b className="font-semibold">Your own agent</b>
-              <span className="block text-[15px] text-soft">
-                Only your key can move the money within the rules. You run the agent.
-              </span>
-            </span>
-          </label>
-        </fieldset>
-        {signer ? (
-          <button type="submit" className="button min-h-12" disabled={!ready || busy}>
-            {busy ? "Publishing…" : `Publish and put in ${bond || 0} ${asset.symbol}`}
-          </button>
-        ) : (
-          <ConnectChoices />
-        )}
-        {error && (
-          <p role="alert" className="rounded-lg bg-[#fdeceb] p-3 text-[15px]">
-            {error}
-          </p>
-        )}
-      </form>
+          )}
+        </form>
+      </div>
       <aside className="panel p-6 lg:sticky lg:top-[92px]">
         <div className="flex items-center gap-3">
           <NameFlags name={name || "Quiet Harbour"} size={34} />
