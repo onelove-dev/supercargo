@@ -1,10 +1,12 @@
+import { Address, Contract, scValToNative } from "@stellar/stellar-sdk";
 import { fromUnits } from "./amount.ts";
 import { venueName } from "./config.ts";
 import { fromRawPlan, registryContract, strategyContract } from "./contracts.ts";
 import { decodeEvidence, type Evidence, type Replay, replay } from "./decision.ts";
-import { fromReading, type Market, marketFor, observe } from "./market.ts";
+import { dollarPrice, fromReading, type Market, marketFor, observe } from "./market.ts";
 import { expectedApr, type Limits, type Plan, type Position, withoutPosition } from "./optimise.ts";
 import { assessRisk, type Risk } from "./risk.ts";
+import { patiently, server } from "./rpc.ts";
 
 export interface Checkpoint {
   /** Unix seconds. */
@@ -35,7 +37,7 @@ export interface Strategy {
   totalShares: number;
   /** Total value, in the asset people deposit. */
   value: number;
-  /** The same in dollars, at the oracle's price. */
+  /** The same in dollars, at the reference price. */
   valueUsd: number;
   idle: number;
   supplied: number[];
@@ -92,6 +94,36 @@ export async function listStrategyIds(): Promise<string[]> {
     registry.list({ start: i * 50, limit: 50 }).then((tx) => tx.result),
   );
   return (await Promise.all(pages)).flat();
+}
+
+/** The ledger returns at most this many entries for one request. */
+const ENTRIES_PER_CALL = 200;
+
+/**
+ * The open strategies that this key operates. It reads the contracts' storage
+ * directly, so it costs one call for 200 strategies and not two for each.
+ */
+export async function listOperatedBy(operator: string): Promise<string[]> {
+  const ids = await listStrategyIds();
+  const mine = new Set<string>();
+  for (let i = 0; i < ids.length; i += ENTRIES_PER_CALL) {
+    const keys = ids.slice(i, i + ENTRIES_PER_CALL).map((id) => new Contract(id).getFootprint());
+    const { entries } = await patiently(() => server.getLedgerEntries(...keys));
+    for (const { val } of entries) {
+      if (val.type !== "contractData") continue;
+      const { contract, val: instance } = val.value;
+      if (instance.type !== "scvContractInstance") continue;
+      const stored = new Map(
+        (instance.value.storage ?? []).map((x) => [String(scValToNative(x.key)), x.val]),
+      );
+      const [terms, state] = [stored.get("Terms"), stored.get("State")];
+      if (!terms || !state) continue;
+      if (scValToNative(terms).operator === operator && scValToNative(state).open) {
+        mine.add(Address.fromScAddress(contract).toString());
+      }
+    }
+  }
+  return ids.filter((id) => mine.has(id));
 }
 
 /** Whether our registry deployed this contract. */
@@ -164,7 +196,7 @@ export async function getStrategy(id: string, market?: Market): Promise<Strategy
     strategy.exchanges.every((v) => live.exchanges.some((x) => x.address === v));
   if (known) {
     const facing = marketFor(live, strategy);
-    strategy.valueUsd = strategy.value * facing.basePrice;
+    strategy.valueUsd = strategy.value * dollarPrice(facing);
     strategy.risk = assessRisk(facing, strategy.limits, strategy.plan);
     const own = withoutPosition(facing, positionOf(strategy));
     const gross = expectedApr(own, strategy.plan, strategy.value);

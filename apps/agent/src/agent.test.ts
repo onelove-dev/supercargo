@@ -3,7 +3,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { type Candidate, type Market, type Strategy, USDC, XLM } from "@supercargo/sdk";
 import { advise, shortlist } from "./advisor.ts";
 import { draft } from "./builder.ts";
-import { chance, hurdle, review } from "./steward.ts";
+import { chance, hurdle, inTurn, review } from "./steward.ts";
 
 const plan = (ltvBps: number, apr: number): Candidate => ({
   plan: {
@@ -179,4 +179,16 @@ test("arbitrage is only for strategies that allow it, and stays small", async ()
   assert.equal(await chance(s, live), null);
   const found = await chance({ ...s, limits: { ...LEND, trading } }, live);
   assert.ok(found && found.profit > 0 && found.amount <= 5.001);
+});
+
+test("a long list is covered in turns, and nobody is left out", () => {
+  const all = Array.from({ length: 14 }, (_, i) => i);
+  const rounds = [100, 101, 102].map((round) => inTurn(all, { round, most: 6 }));
+  assert.ok(rounds.every((r) => r.length <= 6));
+  assert.deepEqual(
+    rounds.flat().sort((a, b) => a - b),
+    all,
+  );
+  assert.deepEqual(inTurn([1, 2], { round: 7, most: 6 }), [1, 2]);
+  assert.deepEqual(inTurn([], { round: 7, most: 6 }), []);
 });

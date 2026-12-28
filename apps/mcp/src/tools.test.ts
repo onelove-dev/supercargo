@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -44,4 +45,13 @@ test("a contract that Supercargo did not deploy is refused", async () => {
   const { value, isError } = await call("get_strategy", { strategy });
   assert.equal(isError, true);
   assert.match(value.error, /not a Supercargo strategy/);
+});
+
+test("the server refuses to start with a spending limit it cannot read", () => {
+  for (const MAX_SPEND_USD of ["$20", "20 USD", "0", "-5", "Infinity"]) {
+    const env = { ...process.env, MCP_SECRET: "", MAX_SPEND_USD };
+    const run = spawnSync(process.execPath, ["src/stdio.ts"], { env, input: "", timeout: 20_000 });
+    assert.equal(run.status, 1, MAX_SPEND_USD);
+    assert.match(String(run.stderr), /MAX_SPEND_USD must be a number/);
+  }
 });

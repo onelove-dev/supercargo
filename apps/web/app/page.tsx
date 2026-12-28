@@ -101,7 +101,7 @@ function Orders() {
     "Explain itself in writing, every time",
   ];
   const cannot = [
-    "Send your money to anyone",
+    "Withdraw your money to an account",
     "Move into an exchange whose price nothing else confirms",
     "Change the rules or the fees after you join",
     "Block a withdrawal",
@@ -119,8 +119,9 @@ function Orders() {
           The AI works under orders it cannot rewrite
         </h2>
         <p className="mt-5 max-w-[58ch] text-[18px] text-white/85">
-          Each strategy is a contract on Stellar with its rules built in. If an agent makes a bad
-          call, or someone steals its key, the contract still says no.
+          Each strategy is a contract on Stellar with its rules built in. It refuses any move
+          outside them. A bad or dishonest agent can still lose money inside the rules, above all in
+          strategies that trade, so join creators you trust.
         </p>
         <div className="mt-12 grid gap-x-16 gap-y-10 md:grid-cols-2">
           <div>
@@ -301,7 +302,7 @@ function Picks({ strategies }: { strategies: Strategy[] }) {
 const QUESTIONS = [
   [
     "Can I lose money?",
-    "Yes. Lending pools can fail. Money that earns trading fees is half in another coin, so it loses when that coin falls. A loan can cost more than it earns. The rules cap how much can go wrong, but they cannot remove the risk. A strategy that only lends carries less of it.",
+    "Yes. Lending pools can fail. Money that earns trading fees is half in another coin, so it loses when that coin falls. A loan can cost more than it earns. The rules limit each move, not the total loss, and a dishonest creator could use many moves to drain a strategy that trades. A strategy that only lends carries less of it.",
   ],
   [
     "Do I need to know how to code or trade?",
@@ -355,8 +356,10 @@ export default async function Home() {
                 their profit, and the contract pays it out.
               </p>
               <p>
-                Joining is free, and so is leaving. If somebody leaves with less than they put in,
-                they pay nothing and you earn nothing. You only win when they do.
+                Supercargo charges nothing to join or leave. Strategies that use exchanges pay
+                trading costs both ways, and you see what you would get before you leave. If
+                somebody leaves with less than they put in, they pay nothing and you earn nothing.
+                You only win when they do.
               </p>
             </>
           }

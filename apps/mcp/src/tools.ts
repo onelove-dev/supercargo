@@ -7,6 +7,7 @@ import {
   buildPublish,
   checkDecision,
   decide,
+  dollarPrice,
   explorerUrl,
   fromUnits,
   getDecision,
@@ -145,9 +146,9 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
 
   const checkSpend = async (amount: number, asset: string, own?: Signer) => {
     if (!own) return;
-    const { basePrice } = marketFor(await observe(), { asset });
-    if (!(basePrice > 0)) throw new Error("There is no price to check the spending limit with.");
-    if (amount * basePrice > maxSpend) {
+    const price = dollarPrice(marketFor(await observe(), { asset }));
+    if (!(price > 0)) throw new Error("There is no price to check the spending limit with.");
+    if (!(amount * price <= maxSpend)) {
       throw new Error(`This server may spend at most $${maxSpend} per call (MAX_SPEND_USD).`);
     }
   };
@@ -188,7 +189,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       return {
         network: NETWORK.name,
         ledger: market.ledger,
-        xlmPriceUsd: market.basePrice,
+        xlmPriceUsd: dollarPrice(market),
         venues: market.venues.map((v) => ({
           name: v.name,
           address: v.address,

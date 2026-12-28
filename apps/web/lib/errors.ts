@@ -5,7 +5,7 @@ const CONTRACT: Record<string, string> = {
   5: "That is below the smallest deposit this strategy takes.",
   6: "The price moved too far while you were confirming. Try again.",
   7: "You do not hold that much in this strategy.",
-  8: "That would leave too little behind. Take everything out instead.",
+  8: "That would leave too little in the strategy. Take out a little less, or all of it if nobody else holds a share.",
   9: "The creator's first deposit stays in while the strategy is open and other members hold shares.",
   12: "The price feed is out of date. Try again when it updates.",
   17: "The exchanges disagree about the price right now, so the contract will not trade. Try again later.",

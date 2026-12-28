@@ -39,6 +39,13 @@ interface Done {
 /** XLM to leave behind: fees are tiny, but an account must keep a small reserve. */
 const KEEP = 5;
 
+/** What leaving would pay now, for one choice of how much to take out. */
+interface Quote {
+  shares: bigint;
+  base: number;
+  other: number;
+}
+
 interface Owed {
   asset: AssetInfo;
   amount: number;
@@ -58,6 +65,8 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   const [tab, setTab] = useState<Tab>("join");
   const [deposit, setDeposit] = useState("");
   const [share, setShare] = useState(100);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [refused, setRefused] = useState<{ shares: bigint; why: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
@@ -80,6 +89,32 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   useEffect(() => {
     load().catch((e) => setError(explainError(e)));
   }, [load]);
+
+  const leaving =
+    !holding || share === 100
+      ? (holding?.sharesRaw ?? 0n)
+      : (holding.sharesRaw * BigInt(share)) / 100n;
+  const who = signer?.publicKey;
+
+  // Ask the contract what it would pay, once the slider rests.
+  useEffect(() => {
+    if (tab !== "leave" || !who || leaving === 0n) return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      try {
+        const { base, quote } = (await buildExit(strategy, who, leaving)).result.unwrap();
+        if (!current) return;
+        setQuote({ shares: leaving, base: fromUnits(base), other: fromUnits(quote) });
+        setRefused(null);
+      } catch (e) {
+        if (current) setRefused({ shares: leaving, why: explainError(e) });
+      }
+    }, 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [tab, who, leaving, strategy]);
 
   // Phones and desktops each get a copy of this panel, so ids must differ.
   const id = useId();
@@ -126,10 +161,11 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
     act(async () => {
       if (!signer || !holding) throw new Error("Connect an account first.");
       const fresh = await getStrategy(strategy.id);
-      const shares = share === 100 ? holding.sharesRaw : (holding.sharesRaw * BigInt(share)) / 100n;
       const other = otherAsset(fresh.asset);
       const canReceive = !fresh.quote || (await hasTrustline(signer.publicKey, other));
-      const { hash, result } = await send(await buildExit(fresh, signer.publicKey, shares, signer));
+      const { hash, result } = await send(
+        await buildExit(fresh, signer.publicKey, leaving, signer),
+      );
       const base = `You got back ${amount(fromUnits(result.base), 6)} ${symbol}`;
       if (result.quote === 0n) return { hash, text: `${base}.` };
       const profit = `${amount(fromUnits(result.quote), 6)} ${other.symbol}`;
@@ -151,6 +187,8 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       return { hash, text: `You collected ${amount(fromUnits(result), 6)} ${asset.symbol}.` };
     });
 
+  const pays = quote?.shares === leaving ? quote : null;
+  const blocked = refused?.shares === leaving ? refused.why : null;
   const held = holding && holding.shares > 0 ? holding : null;
   const bonded = signer?.publicKey === strategy.creator && strategy.open && strategy.members > 1;
 
@@ -256,12 +294,23 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
             <button type="button" className="button min-h-12" onClick={leave} disabled={busy}>
               {busy
                 ? "Waiting for the network…"
-                : `Take out about ${amount((held.value * share) / 100, 2)} ${symbol}`}
+                : pays
+                  ? `Take out about ${amount(pays.base, 4)} ${symbol}`
+                  : `Take out ${share}%`}
             </button>
+            <p className="text-[14px] text-soft" aria-live="polite">
+              {pays
+                ? `This is what the contract would pay now, after fees and trading costs${
+                    pays.other > 0
+                      ? `, plus ${amount(pays.other, 4)} ${otherAsset(strategy.asset).symbol}`
+                      : ""
+                  }.`
+                : (blocked ?? "Asking the contract what it would pay…")}
+            </p>
             {strategy.liquidity.some((x) => x > 0) && (
               <p className="text-[14px] text-soft">
-                Part of the money is in exchange pools and has to be sold first. That costs a
-                little, so expect slightly less.
+                Part of the money is in exchange pools and has to be sold first, so what you get can
+                differ from the value shown above.
               </p>
             )}
             <p className="text-[14px] text-soft">

@@ -11,7 +11,7 @@ import {
   fromUnits,
   getStrategy,
   getTrades,
-  listStrategyIds,
+  listOperatedBy,
   type Market,
   marketFor,
   type Opportunity,
@@ -124,16 +124,42 @@ export async function chance(
   return now - last >= ARBITRAGE_EVERY ? found : null;
 }
 
-/** Every open strategy this key operates. */
-export async function mine(signer: Signer, market: Market): Promise<Strategy[]> {
-  const all = await Promise.all((await listStrategyIds()).map((id) => getStrategy(id, market)));
-  return all.filter((s) => s.open && s.operator === signer.publicKey);
+/** Which strategies to look at, for an agent that cannot look at all of them each time. */
+export interface Turn {
+  /** Counts up by one each round. */
+  round: number;
+  /** Most strategies in one round. */
+  most: number;
+}
+
+/** The part of a list whose turn it is. Every item comes up once in each cycle. */
+export function inTurn<T>(all: T[], { round, most }: Turn): T[] {
+  const turns = Math.max(1, Math.ceil(all.length / most));
+  const start = (round % turns) * most;
+  return all.slice(start, start + most);
+}
+
+/** The open strategies this key operates, or those whose turn it is. */
+export async function mine(
+  signer: Signer,
+  market: Market,
+  log: (line: string) => void,
+  turn?: Turn,
+): Promise<Strategy[]> {
+  const ids = await listOperatedBy(signer.publicKey);
+  const now = turn ? inTurn(ids, turn) : ids;
+  const read = await Promise.allSettled(now.map((id) => getStrategy(id, market)));
+  return read.flatMap((r, i) => {
+    if (r.status === "fulfilled") return [r.value];
+    log(`${now[i]}: could not be read, ${(r.reason as Error).message}`);
+    return [];
+  });
 }
 
 const percent = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(2)}%`);
 
 /**
- * One round: review every strategy and act on the first one where it pays. If
+ * One round: review the strategies and act on the first one where it pays. If
  * nothing does, add a point to the track record that needs it most.
  *
  * One transaction per round is on purpose. A hosted agent may only make so many
@@ -141,9 +167,13 @@ const percent = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed
  * decision would rest on. A strategy that just moved has to pause, so the
  * others get their turn in the following rounds.
  */
-export async function tend(signer: Signer, log: (line: string) => void): Promise<void> {
+export async function tend(
+  signer: Signer,
+  log: (line: string) => void,
+  turn?: Turn,
+): Promise<void> {
   const market = await observe();
-  const strategies = await mine(signer, market);
+  const strategies = await mine(signer, market, log, turn);
   for (const s of strategies) {
     // One strategy in trouble must not stop the others from being looked after.
     try {

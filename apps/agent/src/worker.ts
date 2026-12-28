@@ -23,6 +23,11 @@ interface Env {
 
 const MAX_BODY = 30_000;
 
+/** Cloudflare's free plan allows 50 calls per run. Six strategies and a move fit in that. */
+const PER_ROUND = 6;
+/** The time between runs, as in wrangler.jsonc. */
+const EVERY_MS = 600_000;
+
 /** The strategy builder's side of the chat. It drafts, and can touch nothing. */
 async function chat(request: Request, env: Env): Promise<Response> {
   const origin = request.headers.get("origin") ?? "";
@@ -68,8 +73,10 @@ async function chat(request: Request, env: Env): Promise<Response> {
 
 export default {
   /** The hosted agent: one round each time Cloudflare's schedule fires. */
-  async scheduled(_event: unknown, env: Env): Promise<void> {
-    await tend(keypairSigner(Keypair.fromSecret(env.AGENT_SECRET)), console.log);
+  async scheduled(event: { scheduledTime: number }, env: Env): Promise<void> {
+    const round = Math.floor(event.scheduledTime / EVERY_MS);
+    const signer = keypairSigner(Keypair.fromSecret(env.AGENT_SECRET));
+    await tend(signer, console.log, { round, most: PER_ROUND });
   },
   fetch: chat,
 };
