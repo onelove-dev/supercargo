@@ -13,7 +13,7 @@ On old merchant ships, the supercargo was the officer who travelled with the own
 
 [![Watch the one-minute demo](docs/demo.jpg)](https://supercargo-kohl.vercel.app/demo.mp4)
 
-[Watch the demo](https://supercargo-kohl.vercel.app/demo.mp4) (71 seconds, with an AI voice). It was recorded on the live site with real testnet transactions. Only the waiting is sped up. It shows the previous version, which could only lend and borrow.
+[Watch the demo](https://supercargo-kohl.vercel.app/demo.mp4) (73 seconds, captions and no sound). It was recorded on the live site with real testnet transactions. Only the waiting is sped up.
 
 It runs on Stellar testnet. The contracts are not audited. Do not use them with real money.
 
@@ -129,6 +129,7 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 | A member joins, and part becomes liquidity        | [`f43c9d7b…8bde1f`](https://stellar.expert/explorer/testnet/tx/f43c9d7b8f7cd4993a5fc8f6fba6057a1073f8ffa9ba0a13c4486e6aed8bde1f) |
 | The member leaves in full                         | [`dcae253b…f81002`](https://stellar.expert/explorer/testnet/tx/dcae253b1604d33d0c16661233885514bedc74fc95e77313a8c2b10cc3f81002) |
 | The agent buys on Soroswap and sells on Aquarius  | [`10edfad5…aef65f`](https://stellar.expert/explorer/testnet/tx/10edfad5340507f1db7275b69eca4a834d66b0ce3abc68c20f3e0ecbe6aef65f) |
+| Claude Opus 5.6 picks a move                      | [`e7ddfa00…00efc9`](https://stellar.expert/explorer/testnet/tx/e7ddfa00d8b8c9fcf10ecf0189c3244d792ba214c83144c6b8bfafc3ba00efc9) |
 
 ## What is not finished
 
@@ -137,7 +138,7 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 - **Liquidity can lose against holding.** Half of it becomes the other asset. The expected return does not include that, and the risk reasons say so.
 - **All the strategies and members so far are ours**, made while building and testing.
 - **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can watch about ten and make one move per run. If it stops, members can still withdraw when the pools have funds available.
-- **The AI has made one live decision so far**, on the [previous version](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) of the contracts. It chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
+- **The AI has made two live decisions so far**, one of them on the [previous version](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) of the contracts. We had given both strategies a weak opening plan, so there was something to improve. Both times it chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
 - **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
 - **The contract records, it does not judge.** It stores what the pools looked like, so a poor choice within the rules can be seen by anyone afterwards, but it is not refused.
 - **Test USDC is limited.** New accounts swap test XLM for it on Stellar's test exchange. We keep some on sale (`pnpm --filter @supercargo/sdk stock`).
