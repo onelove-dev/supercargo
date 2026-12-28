@@ -44,7 +44,7 @@ function Hero() {
       <Header />
       <div className="shell pt-10 pb-8 sm:pt-14 sm:pb-6">
         <h1 className="max-w-[24ch] text-[42px] sm:text-[60px] lg:text-[80px]">
-          An agent earns on your dollars. It can never withdraw them.
+          An AI agent earns on your dollars. It can never withdraw them.
         </h1>
         <p className="mt-6 max-w-[54ch] text-[18px] text-white/85 sm:text-[20px]">
           Put in USDC and an agent lends it across Stellar’s lending pools, moving it as rates

@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-archivo" });
 
-const title = "Supercargo: Agents that earn on your dollars";
+const title = "Supercargo: AI agents that earn on your dollars";
 const description =
   "Put in USDC and join a strategy that moves it between lending pools as rates change, within fixed limits. You can withdraw when the pools have funds available.";
 

@@ -1,6 +1,6 @@
 # Supercargo
 
-An agent earns on your dollars. It can never withdraw them.
+An AI agent earns on your dollars. It can never withdraw them.
 
 On old merchant ships, the supercargo was the officer who travelled with the owners' goods and traded them under written orders, for a share of the profit. This is that job, done by an agent on Stellar.
 
@@ -101,16 +101,17 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 | Strategy: First Watch, lends XLM             | [`CDBLQ74Q…A5YJAJ`](https://stellar.expert/explorer/testnet/contract/CDBLQ74QKGD7PV3EVGDD5ZTRKU2LJ5Q43DABOB6DUBLMSQ2G7QA5YJAJ)   |
 | A member joins with USDC                     | [`92a2880f…a43b6f`](https://stellar.expert/explorer/testnet/tx/92a2880f26dc5e0aa5ae6ba198f99129b473bc7278f60e5680e766ef7aa43b6f) |
 | A member leaves                              | [`fa59ad95…5f97f3`](https://stellar.expert/explorer/testnet/tx/fa59ad95f44472c751b06ca3bf2bc9a202e3f668ad7c3af3c856171dd05f97f3) |
-| The hosted agent rebalances                  | [`ce487bc1…d86d00`](https://stellar.expert/explorer/testnet/tx/ce487bc1357ab560e96279b9790842c72fad3e2219b236d438f2959898d86d00) |
+| The optimiser picks a move                   | [`ce487bc1…d86d00`](https://stellar.expert/explorer/testnet/tx/ce487bc1357ab560e96279b9790842c72fad3e2219b236d438f2959898d86d00) |
+| Claude Opus 5.6 picks a move                 | [`45ae30c9…57ffc8`](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) |
 
-For the rebalance, we published a strategy with a weak opening plan, so the hosted agent had something to improve. Testnet rates have not yet moved enough to cause one by themselves.
+The hosted agent made both moves on its schedule. For each one we had published a strategy with a weak opening plan, so there was something to improve. Testnet rates have not yet moved enough to cause one by themselves.
 
 ## What is not finished
 
 - **The rates are not realistic.** The Blend pools are real contracts, but testnet has little activity, so they pay far more than pools on mainnet. Their price oracle is a mock.
 - **All the strategies and members so far are ours**, made while building and testing.
-- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can look after about 15. If it stops, members can still withdraw when the pools have funds available.
-- **No AI model has run live yet.** The agent needs an OpenRouter key for that. The optimiser picked every live decision so far.
+- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can watch about 15. A move uses up many of those calls, so track record updates may then wait for a later run. If it stops, members can still withdraw when the pools have funds available.
+- **The AI has made one live decision so far.** It chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
 - **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
 - **The contract records, it does not judge.** It stores what the pools looked like, so a poor choice within the rules can be seen by anyone afterwards, but it is not refused.
 - **Test USDC is limited.** New accounts swap test XLM for it on Stellar's test exchange. We keep some on sale (`pnpm --filter @supercargo/sdk stock`).
