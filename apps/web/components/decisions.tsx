@@ -24,13 +24,13 @@ function Check({ decision }: { decision: LoggedDecision }) {
   return (
     <div className="mt-3 rounded-lg bg-wash p-4 text-[15px]" role="status">
       <b className={good ? "text-gain" : "text-alarm"}>
-        {good ? "The reasoning holds up." : "This does not match what was recorded."}
+        {good ? "The return matches the recorded data." : "This does not match what was recorded."}
       </b>{" "}
       {result.rank > 0 ? (
         <>
-          Your browser scored all {result.candidates} plans the rules allowed, using the rates
-          recorded on the ledger. This one came {result.rank === 1 ? "first" : `#${result.rank}`}{" "}
-          with {percent(result.apr)} a year
+          Your browser scored all {result.candidates} plans the rules allowed, using the rates the
+          operator recorded. This one came {result.rank === 1 ? "first" : `#${result.rank}`} with{" "}
+          {percent(result.apr)} a year
           {result.rank === 1 ? "." : `, against ${percent(result.bestApr)} for the best.`}
         </>
       ) : (

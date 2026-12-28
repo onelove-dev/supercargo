@@ -48,11 +48,11 @@ function Hero() {
       <Header />
       <div className="shell pt-10 pb-8 sm:pt-14 sm:pb-6">
         <h1 className="max-w-[24ch] text-[42px] sm:text-[60px] lg:text-[80px]">
-          An AI agent earns on your XLM. It can never withdraw it.
+          An agent earns on your XLM. It can never withdraw it.
         </h1>
         <p className="mt-6 max-w-[54ch] text-[18px] text-white/85 sm:text-[20px]">
-          Join a strategy and an agent lends your money where it earns the most, moving it when
-          rates change. You see every move and the reason for it, and you can leave at any time.
+          Join a strategy and an agent lends your money across pools as rates change. You can see
+          why it moves your money and withdraw when the pools have funds available.
         </p>
         <div className="mt-9 flex flex-wrap gap-3">
           <Link href="/app" className="button-sun">
@@ -141,7 +141,7 @@ function Orders() {
     "Send your money to anyone",
     "Put more in one pool than the rules allow",
     "Change the rules or the fees after you join",
-    "Stop you from leaving",
+    "Block a withdrawal",
   ];
   const item = "flex gap-3 border-t border-white/20 py-3.5";
   const mark = (path: string, color: string) => (
@@ -286,7 +286,7 @@ const QUESTIONS = [
   ],
   [
     "What happens if the agent stops working?",
-    "Your money stays where it was last put and keeps earning. You can still leave. If a loan drifts over its limit, anyone can call the contract to pay it down.",
+    "Your money stays where it was last put and keeps earning. You can withdraw when the pools have funds available. If a loan drifts over its limit, anyone can call the contract to pay it down.",
   ],
 ];
 
@@ -332,8 +332,8 @@ export default async function Home() {
             text={
               <>
                 <p>
-                  When the agent moves money, it writes down why, along with the rates it was
-                  looking at. Both are stored on the ledger, where nobody can edit them later.
+                  The operator records the reason and the rates it used. The contract stores them
+                  without checking the rates against the pools.
                 </p>
                 <p>
                   Press the button to run the decision again in your own browser and see if you get

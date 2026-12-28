@@ -158,7 +158,7 @@ export function Publish({ market }: { market: Market }) {
             <p className={`text-[14px] ${short ? "text-alarm" : "text-soft"}`}>
               {short
                 ? "That is more than this account can spare."
-                : "It stays in while the strategy is open, so members know you share the risk."}
+                : "It stays in while the strategy is open and other members hold shares."}
             </p>
           </div>
           <div className="grid content-start gap-2">

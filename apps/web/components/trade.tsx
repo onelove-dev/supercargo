@@ -5,12 +5,14 @@ import {
   buildClaim,
   buildExit,
   buildJoin,
+  ensureTrustline,
   explorerUrl,
   fromUnits,
   getHolding,
   getOwed,
   getStrategy,
   type Holding,
+  hasTrustline,
   type Strategy,
   send,
   toUnits,
@@ -40,7 +42,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   const { signer, xlm } = wallet;
   const [strategy, setStrategy] = useState(initial);
   const [holding, setHolding] = useState<Holding | null>(null);
-  const [owed, setOwed] = useState({ xlm: 0, usdc: 0 });
+  const [owed, setOwed] = useState({ who: "", xlm: 0, usdc: 0, needsUsdcTrustline: false });
   const [tab, setTab] = useState<Tab>("join");
   const [deposit, setDeposit] = useState("");
   const [share, setShare] = useState(100);
@@ -59,7 +61,12 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       getOwed(fresh.id, me, USDC.address),
     ]);
     setHolding(h);
-    setOwed({ xlm: fromUnits(x), usdc: fromUnits(u) });
+    setOwed({
+      who: me,
+      xlm: fromUnits(x),
+      usdc: fromUnits(u),
+      needsUsdcTrustline: u > 0n && !(await hasTrustline(me, USDC)),
+    });
   }, [initial.id, signer]);
 
   useEffect(() => {
@@ -111,15 +118,30 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       if (!signer || !holding) throw new Error("Connect an account first.");
       const fresh = await getStrategy(strategy.id);
       const shares = share === 100 ? holding.sharesRaw : (holding.sharesRaw * BigInt(share)) / 100n;
+      const canReceiveUsdc =
+        fresh.quote !== USDC.address || (await hasTrustline(signer.publicKey, USDC));
       const { hash, result } = await send(await buildExit(fresh, signer.publicKey, shares, signer));
-      const usdc = result.quote > 0n ? ` and ${amount(fromUnits(result.quote), 6)} USDC` : "";
-      return { hash, text: `You got back ${amount(fromUnits(result.base), 6)} XLM${usdc}.` };
+      const base = `You got back ${amount(fromUnits(result.base), 6)} XLM`;
+      if (result.quote === 0n) return { hash, text: `${base}.` };
+      const usdc = `${amount(fromUnits(result.quote), 6)} USDC`;
+      return {
+        hash,
+        text: canReceiveUsdc
+          ? `${base} and ${usdc}.`
+          : `${base}. ${usdc} was set aside for you to collect.`,
+      };
     });
 
   const collect = (token: "xlm" | "usdc") =>
     act(async () => {
       if (!signer) throw new Error("Connect an account first.");
       const asset = token === "xlm" ? XLM : USDC;
+      if (token === "usdc") {
+        await ensureTrustline(signer, asset);
+        setOwed((current) =>
+          current.who === signer.publicKey ? { ...current, needsUsdcTrustline: false } : current,
+        );
+      }
       const { hash, result } = await send(
         await buildClaim(strategy.id, signer.publicKey, asset.address, signer),
       );
@@ -127,7 +149,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
     });
 
   const held = holding && holding.shares > 0 ? holding : null;
-  const bonded = signer?.publicKey === strategy.creator && strategy.open;
+  const bonded = signer?.publicKey === strategy.creator && strategy.open && strategy.members > 1;
 
   return (
     <section className="panel overflow-hidden" aria-label="Your money in this strategy">
@@ -216,9 +238,9 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
               {busy ? "Waiting for the network…" : strategy.open ? "Put it to work" : "Closed"}
             </button>
             <p className="text-[14px] text-soft">
-              You pay nothing to join or leave. If you make a profit,{" "}
-              {percent((strategy.creatorFeeBps + strategy.protocolFeeBps) / 10_000, 0)} of it goes
-              to the creator and Supercargo.
+              The creator and Supercargo take{" "}
+              {percent((strategy.creatorFeeBps + strategy.protocolFeeBps) / 10_000, 0)} of any
+              profit.
             </p>
           </form>
         ) : held ? (
@@ -241,9 +263,13 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
                 ? "Waiting for the network…"
                 : `Take out about ${amount((held.value * share) / 100, 2)} XLM`}
             </button>
+            <p className="text-[14px] text-soft">
+              If a pool has lent out nearly all its funds, you’ll need to wait for repayments.
+            </p>
             {bonded && (
               <p className="text-[14px] text-soft">
-                You created this strategy, so your first deposit stays in while it is open.
+                Your first deposit stays in while the strategy is open and other members hold
+                shares.
               </p>
             )}
           </div>
@@ -251,19 +277,25 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
           <p className="text-soft">You have nothing in this strategy yet.</p>
         )}
 
-        {signer &&
+        {signer?.publicKey === owed.who &&
           (["xlm", "usdc"] as const)
             .filter((t) => owed[t] > 0)
             .map((t) => (
-              <button
-                key={t}
-                type="button"
-                className="button-quiet mt-3 w-full"
-                onClick={() => collect(t)}
-                disabled={busy}
-              >
-                Collect {amount(owed[t], 7)} {t.toUpperCase()} set aside for you
-              </button>
+              <div key={t} className="mt-3">
+                <button
+                  type="button"
+                  className="button-quiet w-full"
+                  onClick={() => collect(t)}
+                  disabled={busy}
+                >
+                  Collect {amount(owed[t], 7)} {t.toUpperCase()} set aside for you
+                </button>
+                {t === "usdc" && owed.needsUsdcTrustline && (
+                  <p className="mt-2 text-[14px] text-soft">
+                    Your account will first be set up to hold USDC, which locks 0.5 XLM.
+                  </p>
+                )}
+              </div>
             ))}
 
         <div aria-live="polite">
