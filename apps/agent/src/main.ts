@@ -3,17 +3,21 @@ import {
   borrowApr,
   buildExit,
   buildJoin,
+  ensureTestUsdc,
   explorerUrl,
   fromUnits,
   getHolding,
   getStrategy,
   observe,
+  otherAsset,
   perform,
   supplyApr,
   type Terms,
   toUnits,
+  USDC,
   utilisation,
   venueName,
+  XLM,
 } from "@supercargo/sdk";
 import { loadSigner } from "./keys.ts";
 import { launch, tend } from "./steward.ts";
@@ -24,7 +28,8 @@ const HELP = `Usage: pnpm agent <command>
   launch [options]        Publish a strategy and make the first deposit
       --name <text>       Name people will see
       --style <style>     "lend", or "carry" to also borrow (default: carry)
-      --bond <xlm>        First deposit (default: 100)
+      --asset <asset>     What people deposit, "usdc" or "xlm" (default: usdc)
+      --bond <amount>     First deposit, in that asset (default: 20)
       --fee <percent>     Your share of profit, up to 30 (default: 10)
   run [options]           Look after every strategy this key operates
       --once              Do one round and stop
@@ -40,17 +45,26 @@ const { positionals, values } = parseArgs({
   options: {
     name: { type: "string" },
     style: { type: "string", default: "carry" },
-    bond: { type: "string", default: "100" },
+    asset: { type: "string", default: "usdc" },
+    bond: { type: "string", default: "20" },
     fee: { type: "string", default: "10" },
     once: { type: "boolean", default: false },
     minutes: { type: "string", default: "10" },
   },
 });
 
+function chosenAsset() {
+  if (values.asset !== "usdc" && values.asset !== "xlm") {
+    throw new Error(`Unknown asset: ${values.asset}`);
+  }
+  return values.asset === "usdc" ? USDC : XLM;
+}
+
 function terms(name: string, style = values.style): Terms {
   if (style !== "lend" && style !== "carry") throw new Error(`Unknown style: ${style}`);
   return {
     name,
+    asset: chosenAsset().address,
     limits: { maxWeightBps: 7_000, maxLtvBps: style === "carry" ? 4_000 : 0 },
     creatorFeeBps: Math.round(Number(values.fee) * 100),
     minDeposit: 1,
@@ -74,6 +88,7 @@ async function showMarket() {
 
 async function publish(name: string, bond: number, style?: string) {
   const signer = await loadSigner();
+  if (chosenAsset() === USDC) await ensureTestUsdc(signer, bond);
   const { result: id, hash } = await launch(terms(name, style), bond, signer);
   log(`Published ${name}: ${id}`);
   log(explorerUrl("tx", hash));
@@ -97,23 +112,27 @@ async function run() {
 
 async function demo() {
   await showMarket();
-  const id = await publish(values.name ?? "Demo Carry", 100);
+  const id = await publish(values.name ?? "Demo Carry", 20);
   const strategy = await getStrategy(id);
   strategy.plan.weightsBps.forEach((w, i) => {
     log(`  ${w / 100}% in ${venueName(strategy.venues[i] ?? "")}`);
   });
 
   const member = await loadSigner("member");
-  const joined = await perform(() => buildJoin(strategy, member.publicKey, toUnits(50), member));
-  log("A second account joined with 50 XLM", explorerUrl("tx", joined.hash));
+  const { symbol } = chosenAsset();
+  if (symbol === "USDC") await ensureTestUsdc(member, 10);
+  const joined = await perform(() => buildJoin(strategy, member.publicKey, toUnits(10), member));
+  log(`A second account joined with 10 ${symbol}`, explorerUrl("tx", joined.hash));
 
   const after = await getStrategy(id);
-  log(`The strategy holds ${after.value.toFixed(4)} XLM from ${after.members} members`);
+  log(`The strategy holds ${after.value.toFixed(4)} ${symbol} from ${after.members} members`);
 
   const holding = await getHolding(after, member.publicKey);
   const left = await perform(() => buildExit(after, member.publicKey, holding.sharesRaw, member));
   const { base, quote } = left.result;
-  log(`It left with ${fromUnits(base)} XLM and ${fromUnits(quote)} USDC`);
+  log(
+    `It left with ${fromUnits(base)} ${symbol} and ${fromUnits(quote)} ${otherAsset(strategy.asset).symbol}`,
+  );
   log(explorerUrl("tx", left.hash));
 }
 

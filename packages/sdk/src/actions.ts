@@ -6,6 +6,7 @@ import {
   Keypair,
   Operation,
   rpc,
+  type Transaction,
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -180,33 +181,6 @@ export async function fundTestAccount(who: string): Promise<void> {
   await server.requestAirdrop(who);
 }
 
-/** How much free test XLM to swap for test dollars. */
-const TEST_SWAP_XLM = "1000";
-
-/**
- * Get test USDC in one signature: open a trustline, then swap test XLM on
- * Stellar's own exchange.
- */
-export async function buildTestUsdc(who: string) {
-  const usdc = new Asset(USDC.symbol, USDC.issuer);
-  return new TransactionBuilder(await server.getAccount(who), {
-    fee: "10000",
-    networkPassphrase: NETWORK.passphrase,
-  })
-    .addOperation(Operation.changeTrust({ asset: usdc }))
-    .addOperation(
-      Operation.pathPaymentStrictSend({
-        sendAsset: Asset.native(),
-        sendAmount: TEST_SWAP_XLM,
-        destination: who,
-        destAsset: usdc,
-        destMin: "10",
-      }),
-    )
-    .setTimeout(300)
-    .build();
-}
-
 /** Let an account hold a classic asset such as USDC. */
 export function buildTrustline(account: Account, asset: AssetInfo) {
   if (!asset.issuer) throw new Error(`${asset.symbol} needs no trustline`);
@@ -234,23 +208,59 @@ export async function hasTrustline(who: string, asset: AssetInfo): Promise<boole
 export async function ensureTrustline(signer: Signer, asset: AssetInfo): Promise<void> {
   if (await hasTrustline(signer.publicKey, asset)) return;
   const tx = buildTrustline(await server.getAccount(signer.publicKey), asset);
+  await confirm(signer, tx, `${asset.symbol} setup`);
+}
+
+/** Sign a plain Stellar transaction, send it and insist that it worked. */
+async function confirm(signer: Signer, tx: Transaction, what: string): Promise<void> {
   const { signedTxXdr, error } = await signer.signTransaction(tx.toXDR(), {
     address: signer.publicKey,
     networkPassphrase: NETWORK.passphrase,
   });
   if (error || !signedTxXdr) {
-    throw new Error(error?.message || `Your wallet did not sign the ${asset.symbol} setup.`);
+    throw new Error(error?.message || `Your wallet did not sign the ${what}.`);
   }
-
   let status: rpc.Api.GetTransactionStatus;
   try {
     ({ status } = await submitSigned(signedTxXdr));
   } catch (cause) {
-    throw new Error(`Could not set up ${asset.symbol}. Check your XLM balance and try again.`, {
-      cause,
-    });
+    throw new Error(`The ${what} failed. Check your XLM balance and try again.`, { cause });
   }
   if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-    throw new Error(`The network did not confirm the ${asset.symbol} setup. Try again.`);
+    throw new Error(`The network did not confirm the ${what}. Try again.`);
   }
+}
+
+/** How much free test XLM to swap for test dollars at a time. */
+const TEST_SWAP_XLM = "500";
+
+/** Swap test XLM for test USDC on Stellar's own exchange, in one signature. */
+export async function getTestUsdc(signer: Signer): Promise<void> {
+  const usdc = new Asset(USDC.symbol, USDC.issuer);
+  const tx = new TransactionBuilder(await server.getAccount(signer.publicKey), {
+    fee: "10000",
+    networkPassphrase: NETWORK.passphrase,
+  })
+    .addOperation(Operation.changeTrust({ asset: usdc }))
+    .addOperation(
+      Operation.pathPaymentStrictSend({
+        sendAsset: Asset.native(),
+        sendAmount: TEST_SWAP_XLM,
+        destination: signer.publicKey,
+        destAsset: usdc,
+        destMin: "5",
+      }),
+    )
+    .setTimeout(300)
+    .build();
+  await confirm(signer, tx, "swap for test USDC");
+}
+
+/** Swap until the account holds at least this much test USDC. */
+export async function ensureTestUsdc(signer: Signer, amount: number): Promise<void> {
+  for (let swaps = 0; swaps < 5; swaps++) {
+    if ((await getBalance(USDC.address, signer.publicKey)) >= toUnits(amount)) return;
+    await getTestUsdc(signer);
+  }
+  throw new Error(`Could not get ${amount} test USDC.`);
 }

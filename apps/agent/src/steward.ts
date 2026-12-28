@@ -13,6 +13,7 @@ import {
   observe,
   perform,
   positionOf,
+  rank,
   type Sent,
   type Signer,
   type Strategy,
@@ -39,8 +40,8 @@ export interface Review {
 
 /** Look at the market and publish a new strategy, with the first deposit. */
 export async function launch(terms: Terms, bond: number, signer: Signer): Promise<Sent<string>> {
-  const market = await observe();
-  const pick = await advise(market, terms.limits, bond, null);
+  const market = marketFor(await observe(), terms);
+  const pick = await advise(market, terms.limits, rank(market, terms.limits, bond), null);
   const decision = decide(market, terms.limits, bond, pick ?? undefined);
   const me = signer.publicKey;
   return perform(() => buildPublish(me, me, terms, decision, bond, signer));
@@ -52,23 +53,19 @@ export async function review(
   live: Market,
   now = Date.now() / 1000,
 ): Promise<Review> {
-  const market = withoutPosition(marketFor(live, strategy.venues), positionOf(strategy));
+  const market = withoutPosition(marketFor(live, strategy), positionOf(strategy));
   const { limits, value, plan } = strategy;
-  const pick = await advise(market, limits, value, plan);
-  const decision = decide(market, limits, value, pick ?? undefined);
   const current = expectedApr(market, plan, value);
-  const next = decision.evidence.apr;
-  const cooling = now < strategy.lastRebalance + strategy.cooldown;
   // A plan the pools no longer support (`null`) always has to change.
-  const better = current === null || next - current >= MIN_GAIN;
-  const move = better && !samePlan(plan, decision.plan);
-  return {
-    strategy,
-    decision,
-    now: current,
-    next,
-    action: !move ? "hold" : cooling ? "wait" : "rebalance",
-  };
+  const better = rank(market, limits, value).filter(
+    (c) => !samePlan(c.plan, plan) && (current === null || c.apr - current >= MIN_GAIN),
+  );
+  const cooling = now < strategy.lastRebalance + strategy.cooldown;
+  const action = better.length === 0 ? "hold" : cooling ? "wait" : "rebalance";
+  // Asking the model costs money, so do it only when its answer will be used.
+  const pick = action === "rebalance" ? await advise(market, limits, better, plan) : null;
+  const decision = decide(market, limits, value, pick ?? undefined);
+  return { strategy, decision, now: current, next: decision.evidence.apr, action };
 }
 
 export async function rebalance(r: Review, signer: Signer): Promise<Sent<bigint>> {

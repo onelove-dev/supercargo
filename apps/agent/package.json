@@ -10,7 +10,6 @@
     "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0",
     "@stellar/stellar-sdk": "^17.5.0",
     "@supercargo/sdk": "workspace:*",
     "zod": "^4.6.7"
