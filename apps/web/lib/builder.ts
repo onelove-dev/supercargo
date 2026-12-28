@@ -2,7 +2,7 @@ import type { Recipe } from "@supercargo/sdk";
 
 /** Where the chat lives. The agent's server holds the AI key, this site does not. */
 const URL =
-  process.env.NEXT_PUBLIC_BUILDER_URL ?? "https://supercargo-agent.ikemhood.workers.dev/draft";
+  process.env.NEXT_PUBLIC_BUILDER_URL ?? "https://supercargo-agent.muxpay-server.workers.dev/draft";
 
 export interface Message {
   role: "user" | "assistant";
