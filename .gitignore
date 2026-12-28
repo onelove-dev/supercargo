@@ -13,3 +13,5 @@ test_snapshots/
 .keys/
 next-env.d.ts
 .tools/
+.vercel/
+.wrangler/

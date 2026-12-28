@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts",
     "typecheck": "tsc",
+    "host": "pnpm dlx wrangler deploy",
     "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
