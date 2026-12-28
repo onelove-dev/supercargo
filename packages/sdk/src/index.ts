@@ -1,5 +1,6 @@
 export * from "./actions.ts";
 export * from "./amount.ts";
+export * from "./arbitrage.ts";
 export * from "./config.ts";
 export type { Signer } from "./contracts.ts";
 export * from "./decision.ts";

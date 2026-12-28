@@ -14,7 +14,7 @@ import {
   TransactionBuilder,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { ASSETS, NETWORK, VENUES } from "../src/config.ts";
+import { ASSETS, EXCHANGES, NETWORK, PRICE_FEED, VENUES } from "../src/config.ts";
 import { registrySpec } from "../src/generated/specs.ts";
 import { server } from "../src/rpc.ts";
 
@@ -66,7 +66,8 @@ const constructorArgs = new contract.Spec(registrySpec).funcArgsToScVals("__cons
     strategy_code: strategyCode,
   },
   venues: VENUES.map((v) => v.address),
-  assets: ASSETS.map((a) => a.address),
+  markets: EXCHANGES.map((x) => x.address),
+  assets: ASSETS.map((a) => [a.address, { oracle: PRICE_FEED, symbol: a.symbol }]),
 });
 const { hash, value } = await submit(
   Operation.createCustomContract({

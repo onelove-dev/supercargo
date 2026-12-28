@@ -11,7 +11,8 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { toUnits } from "./amount.ts";
-import { type AssetInfo, NETWORK, otherAsset, USDC, VENUES } from "./config.ts";
+import type { Opportunity } from "./arbitrage.ts";
+import { type AssetInfo, EXCHANGES, NETWORK, otherAsset, USDC, VENUES } from "./config.ts";
 import { registryContract, type Signer, strategyContract, toRawPlan } from "./contracts.ts";
 import { type Decision, encodeEvidence } from "./decision.ts";
 import type { Limits } from "./optimise.ts";
@@ -42,6 +43,12 @@ export function keypairSigner(keypair: Keypair): Signer {
 /** Allow half a percent of movement between quoting and landing. */
 const withSlippage = (units: bigint) => (units * 995n) / 1000n;
 
+/** What trading may cost on the way in or out, as a fraction of the amount. */
+function tradingCost(s: Pick<Strategy, "plan" | "limits">): number {
+  const traded = s.plan.liquidityBps.reduce((sum, w) => sum + w, 0) / 10_000;
+  return (traded * (s.limits.trading?.maxGapBps ?? 0)) / 10_000;
+}
+
 /*
  * The build functions simulate a call and return it unsigned. Nothing happens
  * until someone signs, so they are safe to hand to an AI agent.
@@ -56,6 +63,7 @@ export async function buildPublish(
   signer?: Signer,
 ) {
   const { limits } = terms;
+  const { trading } = limits;
   const evidence = encodeEvidence(decision.evidence);
   return registryContract({ publicKey: creator, ...signer }).publish({
     creator,
@@ -63,8 +71,15 @@ export async function buildPublish(
     mandate: {
       name: terms.name,
       asset: terms.asset,
-      quote: limits.maxLtvBps > 0 ? otherAsset(terms.asset).address : undefined,
+      quote: limits.maxLtvBps > 0 || trading ? otherAsset(terms.asset).address : undefined,
       venues: VENUES.map((v) => v.address),
+      markets: trading
+        ? EXCHANGES.map((x) => ({ kind: x.kind === "Aquarius" ? 0 : 1, pool: x.address }))
+        : [],
+      min_lp_bps: trading?.minLiquidityBps ?? 0,
+      max_lp_bps: trading?.maxLiquidityBps ?? 0,
+      max_gap_bps: trading?.maxGapBps ?? 0,
+      arbitrage: trading?.arbitrage ?? false,
       max_weight_bps: limits.maxWeightBps,
       max_ltv_bps: limits.maxLtvBps,
       cooldown: BigInt(terms.cooldown),
@@ -78,7 +93,8 @@ export async function buildPublish(
 }
 
 export async function buildJoin(s: Strategy, from: string, amount: bigint, signer?: Signer) {
-  const expected = s.sharePrice > 0 ? Number(amount) / s.sharePrice : 0;
+  const quoted = s.sharePrice > 0 ? Number(amount) / s.sharePrice : 0;
+  const expected = quoted * (1 - tradingCost(s));
   return strategyContract(s.id, { publicKey: from, ...signer }).join({
     from,
     amount,
@@ -89,20 +105,41 @@ export async function buildJoin(s: Strategy, from: string, amount: bigint, signe
 export async function buildExit(s: Strategy, from: string, shares: bigint, signer?: Signer) {
   // Part of the value can be paid in the quote asset, and fees come off profit,
   // so the floor is on the principal: what the shares are worth in base alone.
-  const base = s.idle + s.supplied.reduce((sum, x) => sum + x, 0);
+  const base = s.idle + [...s.supplied, ...s.liquidity].reduce((sum, x) => sum + x, 0);
   const perShare = s.totalShares > 0 ? Math.min(base, s.value) / s.totalShares : 0;
   const fees = 1 - (s.creatorFeeBps + s.protocolFeeBps) / 10_000;
-  return strategyContract(s.id, { publicKey: from, ...signer }).exit({
-    from,
-    shares,
-    min_base: withSlippage(BigInt(Math.floor(Number(shares) * perShare * fees))),
-  });
+  const least = perShare * fees * (1 - tradingCost(s));
+  const strategy = strategyContract(s.id, { publicKey: from, ...signer });
+  const leave = (minBase: bigint) => strategy.exit({ from, shares, min_base: minBase });
+  const tx = await leave(withSlippage(BigInt(Math.floor(Number(shares) * least))));
+  if (!tx.result.isErr() || s.liquidity.every((x) => x === 0)) return tx;
+  // An exchange that has stopped or drifted must not lock anyone in. Take what
+  // it pays now, in one or both assets, and no less.
+  const quote = await leave(0n);
+  return quote.result.isErr() ? tx : leave(withSlippage(quote.result.unwrap().base));
 }
 
 export async function buildRebalance(s: Strategy, decision: Decision, signer?: Signer) {
   return strategyContract(s.id, { publicKey: s.operator, ...signer }).rebalance({
     plan: toRawPlan(decision.plan),
     memo: { note: decision.note, evidence: encodeEvidence(decision.evidence) },
+  });
+}
+
+/** Buy on one exchange and sell on another, or do nothing at all. */
+export async function buildArbitrage(
+  s: Strategy,
+  { buy, sell, amount, profit }: Opportunity,
+  signer?: Signer,
+) {
+  // Take the money from where most of it is.
+  const venue = s.supplied.indexOf(Math.max(...s.supplied));
+  return strategyContract(s.id, { publicKey: s.operator, ...signer }).arbitrage({
+    venue,
+    buy,
+    sell,
+    amount: toUnits(amount),
+    min_profit: toUnits(profit * 0.8),
   });
 }
 

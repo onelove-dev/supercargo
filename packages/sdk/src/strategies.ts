@@ -1,4 +1,5 @@
 import { fromUnits } from "./amount.ts";
+import { venueName } from "./config.ts";
 import { fromRawPlan, registryContract, strategyContract } from "./contracts.ts";
 import { decodeEvidence, type Evidence, type Replay, replay } from "./decision.ts";
 import { fromReading, type Market, marketFor, observe } from "./market.ts";
@@ -19,6 +20,7 @@ export interface Strategy {
   asset: string;
   quote: string | null;
   venues: string[];
+  exchanges: string[];
   limits: Limits;
   cooldown: number;
   creatorFeeBps: number;
@@ -37,6 +39,11 @@ export interface Strategy {
   valueUsd: number;
   idle: number;
   supplied: number[];
+  /** Value of the liquidity on each exchange, in the deposited asset. */
+  liquidity: number[];
+  /** Arbitrage so far, and what it earned. */
+  trades: number;
+  tradeProfit: number;
   debt: number;
   lent: number;
   ltvBps: number;
@@ -109,7 +116,20 @@ export async function getStrategy(id: string, market?: Market): Promise<Strategy
     asset: mandate.asset,
     quote: mandate.quote ?? null,
     venues: mandate.venues,
-    limits: { maxWeightBps: mandate.max_weight_bps, maxLtvBps: mandate.max_ltv_bps },
+    exchanges: mandate.markets.map((m) => m.pool),
+    limits: {
+      maxWeightBps: mandate.max_weight_bps,
+      maxLtvBps: mandate.max_ltv_bps,
+      trading:
+        mandate.markets.length > 0
+          ? {
+              minLiquidityBps: mandate.min_lp_bps,
+              maxLiquidityBps: mandate.max_lp_bps,
+              maxGapBps: mandate.max_gap_bps,
+              arbitrage: mandate.arbitrage,
+            }
+          : null,
+    },
     cooldown: Number(mandate.cooldown),
     creatorFeeBps: mandate.creator_fee_bps,
     protocolFeeBps: terms.protocol_fee_bps,
@@ -124,6 +144,9 @@ export async function getStrategy(id: string, market?: Market): Promise<Strategy
     value: fromUnits(raw.nav),
     idle: fromUnits(raw.idle),
     supplied: raw.supplied.map(fromUnits),
+    liquidity: raw.liquidity.map(fromUnits),
+    trades: raw.trades,
+    tradeProfit: fromUnits(raw.trade_profit),
     debt: fromUnits(raw.debt),
     lent: fromUnits(raw.lent),
     ltvBps: raw.ltv_bps,
@@ -136,7 +159,9 @@ export async function getStrategy(id: string, market?: Market): Promise<Strategy
       sharePrice: Number(p.share_price) / PRICE_SCALE,
     })),
   };
-  const known = strategy.venues.every((v) => live.venues.some((x) => x.address === v));
+  const known =
+    strategy.venues.every((v) => live.venues.some((x) => x.address === v)) &&
+    strategy.exchanges.every((v) => live.exchanges.some((x) => x.address === v));
   if (known) {
     const facing = marketFor(live, strategy);
     strategy.valueUsd = strategy.value * facing.basePrice;
@@ -158,7 +183,7 @@ export async function listStrategies(): Promise<Strategy[]> {
 }
 
 export async function getDecision(
-  s: Pick<Strategy, "id" | "asset" | "quote" | "venues">,
+  s: Pick<Strategy, "id" | "asset" | "quote" | "venues" | "exchanges">,
   index: number,
 ): Promise<LoggedDecision | null> {
   const raw = (await strategyContract(s.id).decision({ index })).result;
@@ -172,12 +197,36 @@ export async function getDecision(
     note: raw.note,
     evidence,
     seen: {
-      market: fromReading(raw.reading, s, raw.ledger),
+      market: fromReading(raw.reading, s, raw.ledger, evidence?.fees),
       // The opening plan is stored before the first deposit arrives.
       amount: raw.reading.value > 0n ? fromUnits(raw.reading.value) : (evidence?.amount ?? 0),
     },
     evidenceHash: Array.from(raw.evidence_hash, (b) => b.toString(16).padStart(2, "0")).join(""),
   };
+}
+
+export interface Trade {
+  time: number;
+  /** Names of the exchanges it bought and sold on. */
+  buy: string;
+  sell: string;
+  amount: number;
+  profit: number;
+}
+
+/** The latest arbitrages, newest first. */
+export async function getTrades(s: Pick<Strategy, "id" | "exchanges">): Promise<Trade[]> {
+  const raw = (await strategyContract(s.id).trades()).result;
+  const name = (i: number) => venueName(s.exchanges[i] ?? "");
+  return raw
+    .map((t) => ({
+      time: Number(t.timestamp),
+      buy: name(t.buy),
+      sell: name(t.sell),
+      amount: fromUnits(t.amount),
+      profit: fromUnits(t.profit),
+    }))
+    .reverse();
 }
 
 /** The most recent decisions, newest first. */

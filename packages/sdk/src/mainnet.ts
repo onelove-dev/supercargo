@@ -25,6 +25,7 @@ export const MAINNET: Source = {
     },
   ],
   oracle: "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
+  exchanges: [],
 };
 
 function mainnetAsset(symbol: string, address: string): AssetInfo {

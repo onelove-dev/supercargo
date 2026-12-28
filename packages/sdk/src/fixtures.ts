@@ -23,6 +23,8 @@ export function market(over: Partial<Market> = {}): Market {
     quote: "USDC",
     basePrice: 0.4,
     quotePrice: 1,
+    rate: 2.5,
+    exchanges: [],
     venues: [
       { address: "A", name: "A", status: 0, base: reserve(), quote: reserve({ modifier: 3 }) },
       { address: "B", name: "B", status: 0, base: reserve({ modifier: 2 }), quote: reserve() },

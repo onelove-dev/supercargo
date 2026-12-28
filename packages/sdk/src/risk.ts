@@ -26,12 +26,26 @@ export function assessRisk(market: Market, limits: Limits, plan: Plan): Risk {
   let score = 0;
 
   if (limits.maxLtvBps === 0) {
-    reasons.push("It only lends. Its rules never let it borrow.");
+    if (!limits.trading) reasons.push("It only lends. Its rules never let it borrow.");
   } else {
     score += limits.maxLtvBps > MODEST_LTV_BPS ? 2 : 1;
     reasons.push(
       `It may borrow ${quote}, up to ${limits.maxLtvBps / 100}% of the ${base} behind the loan.`,
     );
+  }
+
+  if (limits.trading) {
+    const { minLiquidityBps, maxLiquidityBps, maxGapBps, arbitrage } = limits.trading;
+    if (maxLiquidityBps > 0) {
+      score += minLiquidityBps > 5_000 || maxLiquidityBps > 7_000 ? 2 : 1;
+      reasons.push(
+        `Up to ${maxLiquidityBps / 100}% can be exchange liquidity, which is half ${quote}. If ${quote} falls against ${base}, that part loses value.`,
+      );
+    }
+    if (arbitrage) {
+      reasons.push("Trades between exchanges go through only if they end with a profit.");
+    }
+    reasons.push(`It does not add liquidity more than ${maxGapBps / 100}% from the outside price.`);
   }
 
   const { carry } = plan;

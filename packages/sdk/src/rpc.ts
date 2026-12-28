@@ -42,6 +42,11 @@ export function assetKey(value: string): xdr.ScVal {
   return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Stellar"), address(value)]);
 }
 
+/** The key an oracle uses for an asset it knows by name. */
+export function symbolKey(symbol: string): xdr.ScVal {
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(symbol)]);
+}
+
 export type View = <T>(contract: string, fn: string, ...args: xdr.ScVal[]) => Promise<T>;
 
 /** Call a read-only contract function and return a plain value. */

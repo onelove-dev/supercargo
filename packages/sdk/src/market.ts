@@ -1,8 +1,11 @@
-import { rpc } from "@stellar/stellar-sdk";
+import { rpc, StrKey } from "@stellar/stellar-sdk";
 import {
   type AssetInfo,
+  EXCHANGES,
+  type ExchangeInfo,
   NETWORK,
   ORACLE,
+  PRICE_FEED,
   USDC,
   VENUES,
   type VenueInfo,
@@ -10,7 +13,7 @@ import {
   XLM,
 } from "./config.ts";
 import type { RawFigures, RawReading } from "./contracts.ts";
-import { address, assetKey, patiently, reader } from "./rpc.ts";
+import { address, assetKey, patiently, reader, symbolKey, type View } from "./rpc.ts";
 
 /** One asset in one lending pool, in plain units and fractions. */
 export interface Reserve {
@@ -39,6 +42,22 @@ export interface VenueState {
   quote: Reserve;
 }
 
+/** A pool on an exchange that trades the base asset against the quote asset. */
+export interface ExchangeState {
+  address: string;
+  name: string;
+  /** What the pool holds of each. */
+  base: number;
+  quote: number;
+  /** The part of each trade that goes to liquidity providers. */
+  fee: number;
+  /**
+   * What providers earned from fees lately, per year. An estimate from the
+   * exchange's own statistics: contracts do not record how much was traded.
+   */
+  feeApr: number;
+}
+
 /** Everything the agent looks at before it decides. */
 export interface Market {
   ledger: number;
@@ -47,7 +66,10 @@ export interface Market {
   /** Price of the base and quote asset, from the oracle the pools use. */
   basePrice: number;
   quotePrice: number;
+  /** Independent reference price: base per quote. 0 if there is none. */
+  rate: number;
   venues: VenueState[];
+  exchanges: ExchangeState[];
 }
 
 interface RawReserve {
@@ -104,6 +126,9 @@ export interface Source {
   quote: AssetInfo;
   venues: VenueInfo[];
   oracle: string;
+  exchanges: ExchangeInfo[];
+  /** Where the reference price comes from. Needed only with exchanges. */
+  feed?: string;
 }
 
 export const TESTNET: Source = {
@@ -113,7 +138,47 @@ export const TESTNET: Source = {
   quote: USDC,
   venues: VENUES,
   oracle: ORACLE,
+  exchanges: EXCHANGES,
+  feed: PRICE_FEED,
 };
+
+const FEE_STATISTICS = "https://amm-api-testnet.aqua.network/pools/";
+
+/** Yearly fee income of an Aquarius pool, as Aquarius reports it. 0 if unknown. */
+async function feeIncome({ kind, address: pool }: ExchangeInfo): Promise<number> {
+  if (kind !== "Aquarius") return 0;
+  try {
+    const answer = await fetch(`${FEE_STATISTICS}${pool}/`, { signal: AbortSignal.timeout(4_000) });
+    const apy = Number(((await answer.json()) as { apy?: string }).apy);
+    return apy > 0 && apy < 1 ? apy : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function readExchange(
+  view: View,
+  info: ExchangeInfo,
+  baseFirst: boolean,
+): Promise<ExchangeState> {
+  const [reserves, feeApr] = await Promise.all([
+    view<[bigint, bigint]>(info.address, "get_reserves"),
+    feeIncome(info),
+  ]);
+  const [first, second] = reserves.map((r) => Number(r) / SCALE_7) as [number, number];
+  const [base, quote] = baseFirst ? [first, second] : [second, first];
+  return { address: info.address, name: info.name, base, quote, fee: info.fee, feeApr };
+}
+
+/** Dollar price of an asset from the reference feed. 0 if it has none. */
+async function reference(view: View, feed: string, symbol: string): Promise<number> {
+  const data = await view<{ price: bigint } | null>(feed, "lastprice", symbolKey(symbol));
+  return data ? Number(data.price) : 0;
+}
+
+/** Exchanges sort their two tokens by the raw bytes of the address. */
+const sortsFirst = (a: string, b: string) =>
+  Buffer.compare(StrKey.decodeContract(a), StrKey.decodeContract(b)) < 0;
 
 /** Read the current state of every venue for one pair of assets. */
 export async function observe(source: Source = TESTNET): Promise<Market> {
@@ -140,11 +205,21 @@ export async function observe(source: Source = TESTNET): Promise<Market> {
       quote: toReserve(quoteRaw, take),
     };
   };
-  const [{ sequence: ledger }, basePrice, quotePrice, states] = await Promise.all([
+  const rate = async () => {
+    if (!source.feed) return 0;
+    const [b, q] = await Promise.all(
+      [base, quote].map(({ symbol }) => reference(view, source.feed as string, symbol)),
+    );
+    return b && q ? q / b : 0;
+  };
+  const baseFirst = sortsFirst(base.address, quote.address);
+  const [{ sequence: ledger }, basePrice, quotePrice, states, exchanges, fair] = await Promise.all([
     patiently(() => server.getLatestLedger()),
     price(base),
     price(quote),
     Promise.all(venues.map(venue)),
+    Promise.all(source.exchanges.map((x) => readExchange(view, x, baseFirst))),
+    rate(),
   ]);
   return {
     ledger,
@@ -152,7 +227,9 @@ export async function observe(source: Source = TESTNET): Promise<Market> {
     quote: quote.address,
     basePrice,
     quotePrice,
+    rate: fair,
     venues: states,
+    exchanges,
   };
 }
 
@@ -164,17 +241,27 @@ export function flip(market: Market): Market {
     quote: market.base,
     basePrice: market.quotePrice,
     quotePrice: market.basePrice,
+    rate: market.rate > 0 ? 1 / market.rate : 0,
     venues: market.venues.map((v) => ({ ...v, base: v.quote, quote: v.base })),
+    exchanges: market.exchanges.map((x) => ({ ...x, base: x.quote, quote: x.base })),
   };
 }
 
 /** The market as seen by a strategy: its asset first, its venues in its order. */
-export function marketFor(market: Market, s: { asset: string; venues?: string[] }): Market {
+export function marketFor(
+  market: Market,
+  s: { asset: string; venues?: string[]; exchanges?: string[] },
+): Market {
   const facing = s.asset === market.quote ? flip(market) : market;
   if (facing.base !== s.asset) throw new Error("Unknown asset");
   if (!s.venues) return facing;
   return {
     ...facing,
+    exchanges: (s.exchanges ?? []).map((address) => {
+      const exchange = facing.exchanges.find((x) => x.address === address);
+      if (!exchange) throw new Error(`Unknown exchange ${address}`);
+      return exchange;
+    }),
     venues: s.venues.map((address) => {
       const venue = facing.venues.find((v) => v.address === address);
       if (!venue) throw new Error(`Unknown venue ${address}`);
@@ -198,8 +285,10 @@ const NOTHING: Reserve = {
 /** Turn what a contract read from the pools into the market it describes. */
 export function fromReading(
   reading: RawReading,
-  s: { asset: string; quote: string | null; venues: string[] },
+  s: { asset: string; quote: string | null; venues: string[]; exchanges: string[] },
   ledger: number,
+  /** Fee income the agent assumed. The contract cannot know it. */
+  fees: number[] = [],
 ): Market {
   const reserve = (raw: RawFigures | undefined, take: number): Reserve => {
     if (!raw) return NOTHING;
@@ -222,6 +311,15 @@ export function fromReading(
     quote: s.quote ?? "",
     basePrice: Number(reading.base_price) / SCALE_7,
     quotePrice: Number(reading.quote_price) / SCALE_7,
+    rate: Number(reading.rate) / SCALE_12,
+    exchanges: reading.markets.map(({ base, quote }, i) => ({
+      address: s.exchanges[i] ?? "",
+      name: venueName(s.exchanges[i] ?? ""),
+      base: Number(base) / SCALE_7,
+      quote: Number(quote) / SCALE_7,
+      fee: EXCHANGES.find((x) => x.address === s.exchanges[i])?.fee ?? 0,
+      feeApr: fees[i] ?? 0,
+    })),
     venues: reading.venues.map(({ status, take, reserves }, i) => {
       const address = s.venues[i] ?? "";
       const [base, quote] = reserves.map((r) => reserve(r, take / SCALE_7));
@@ -234,6 +332,21 @@ export function fromReading(
       };
     }),
   };
+}
+
+/** How far a pool's price is from the reference, as a fraction of it. */
+export function priceGap(market: Market, x: ExchangeState): number {
+  if (market.rate <= 0 || x.quote <= 0) return Number.POSITIVE_INFINITY;
+  return x.base / x.quote / market.rate - 1;
+}
+
+/**
+ * The contract's own test before a trade: this pool and at least one other must
+ * agree with the reference price.
+ */
+export function canTrade(market: Market, index: number, maxGapBps: number): boolean {
+  const agrees = market.exchanges.map((x) => Math.abs(priceGap(market, x)) <= maxGapBps / 10_000);
+  return (agrees[index] ?? false) && agrees.filter(Boolean).length > 1;
 }
 
 export function utilisation(r: Reserve): number {

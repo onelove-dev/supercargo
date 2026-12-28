@@ -20,6 +20,7 @@ export interface RawCarry {
 }
 export interface RawPlan {
   weights: number[];
+  liquidity: number[];
   carry: { tag: "Off"; values?: undefined } | { tag: "On"; values: readonly [RawCarry] };
 }
 export interface RawMandate {
@@ -27,6 +28,11 @@ export interface RawMandate {
   asset: string;
   quote: string | undefined;
   venues: string[];
+  markets: { kind: number; pool: string }[];
+  min_lp_bps: number;
+  max_lp_bps: number;
+  max_gap_bps: number;
+  arbitrage: boolean;
   max_weight_bps: number;
   max_ltv_bps: number;
   cooldown: bigint;
@@ -56,6 +62,11 @@ export interface RawSnapshot {
   nav: bigint;
   idle: bigint;
   supplied: bigint[];
+  liquidity: bigint[];
+  quote_idle: bigint;
+  trades: number;
+  trade_profit: bigint;
+  rate: bigint;
   debt: bigint;
   lent: bigint;
   ltv_bps: number;
@@ -74,6 +85,8 @@ export interface RawReading {
   value: bigint;
   base_price: bigint;
   quote_price: bigint;
+  rate: bigint;
+  markets: { base: bigint; quote: bigint }[];
   venues: { status: number; take: number; reserves: RawFigures[] }[];
 }
 export interface RawLogEntry {
@@ -86,6 +99,14 @@ export interface RawLogEntry {
   reading: RawReading;
 }
 
+export interface RawTrade {
+  timestamp: bigint;
+  buy: number;
+  sell: number;
+  amount: bigint;
+  profit: bigint;
+}
+
 export interface StrategyContract {
   join(a: { from: string; amount: bigint; min_shares: bigint }): Tx<Result<bigint>>;
   exit(a: {
@@ -94,6 +115,14 @@ export interface StrategyContract {
     min_base: bigint;
   }): Tx<Result<{ base: bigint; quote: bigint }>>;
   rebalance(a: { plan: RawPlan; memo: RawMemo }): Tx<Result<bigint>>;
+  arbitrage(a: {
+    venue: number;
+    buy: number;
+    sell: number;
+    amount: bigint;
+    min_profit: bigint;
+  }): Tx<Result<bigint>>;
+  trades(): Tx<RawTrade[]>;
   deleverage(): Tx<Result<bigint>>;
   checkpoint(): Tx<void>;
   close(): Tx<void>;
@@ -149,9 +178,10 @@ export function registryContract(signer?: Partial<Signer>, id = REGISTRY): Regis
   return connect(specs.registry, id, signer);
 }
 
-export function toRawPlan({ weightsBps, carry }: Plan): RawPlan {
+export function toRawPlan({ weightsBps, liquidityBps, carry }: Plan): RawPlan {
   return {
     weights: weightsBps,
+    liquidity: liquidityBps,
     carry: carry
       ? {
           tag: "On",
@@ -161,11 +191,12 @@ export function toRawPlan({ weightsBps, carry }: Plan): RawPlan {
   };
 }
 
-export function fromRawPlan({ weights, carry }: RawPlan): Plan {
-  if (carry.tag === "Off") return { weightsBps: [...weights], carry: null };
+export function fromRawPlan({ weights, liquidity, carry }: RawPlan): Plan {
+  const shares = { weightsBps: [...weights], liquidityBps: [...liquidity] };
+  if (carry.tag === "Off") return { ...shares, carry: null };
   const [c] = carry.values;
   return {
-    weightsBps: [...weights],
+    ...shares,
     carry: { borrowFrom: c.borrow_from, lendTo: c.lend_to, ltvBps: c.ltv_bps },
   };
 }

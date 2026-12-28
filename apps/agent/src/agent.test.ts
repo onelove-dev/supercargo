@@ -7,6 +7,7 @@ import { review } from "./steward.ts";
 const plan = (ltvBps: number, apr: number): Candidate => ({
   plan: {
     weightsBps: [5_000, 5_000],
+    liquidityBps: [],
     carry: ltvBps ? { borrowFrom: 0, lendTo: 1, ltvBps } : null,
   },
   apr,
@@ -41,7 +42,7 @@ const market = (): Market => {
     venues: [venue("A", 850_000), venue("B", 100_000)],
   };
 };
-const LEND = { maxWeightBps: 7_000, maxLtvBps: 0 };
+const LEND = { maxWeightBps: 7_000, maxLtvBps: 0, trading: null };
 const strategy = (weightsBps: number[], lastRebalance = 0) =>
   ({
     asset: USDC.address,
@@ -53,7 +54,7 @@ const strategy = (weightsBps: number[], lastRebalance = 0) =>
     idle: 0,
     debt: 0,
     lent: 0,
-    plan: { weightsBps, carry: null },
+    plan: { weightsBps, liquidityBps: [], carry: null },
     lastRebalance,
     cooldown: 600,
   }) as unknown as Strategy;
@@ -93,7 +94,7 @@ test("the model gets one plan of each shape, best first", () => {
 test("the model's choice and its reason are used", async () => {
   answer({ candidate: 2, note: "Less debt for nearly the same return." });
   const options = [plan(4_000, 0.3), plan(0, 0.29)];
-  const pick = await advise(market(), { ...LEND, maxLtvBps: 4_000 }, options, null);
+  const pick = await advise(market(), { ...LEND, maxLtvBps: 4_000, trading: null }, options, null);
   assert.equal(pick?.plan, options[1]?.plan);
   assert.equal(pick?.by, "anthropic/claude-opus-5.6");
 });

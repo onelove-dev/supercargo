@@ -7,12 +7,17 @@ import { type Candidate, type Limits, type Plan, rank, samePlan } from "./optimi
  * reads that from the pools itself, so an agent cannot dress up a bad decision.
  */
 export interface Evidence {
-  v: 2;
+  v: 3;
   /** Who picked from the ranking: the optimiser, or a named model. */
   by: string;
   amount: number;
   /** Expected yearly return, before fees. */
   apr: number;
+  /**
+   * Yearly fee income assumed for each exchange. The one input the contract
+   * cannot check, so it is written down for anyone to question.
+   */
+  fees: number[];
 }
 
 export interface Decision {
@@ -38,7 +43,15 @@ export function explain(market: Market, { plan, apr }: Candidate): string {
         `${Math.round(share * 100)}% in ${venue?.name} at ${percent(supplyApr(venue?.base as Reserve))}`,
     );
   const parts = [lend.length > 0 ? `Lend ${base}: ${lend.join(", ")}.` : `Keep all ${base} idle.`];
-  const idle = 1 - plan.weightsBps.reduce((sum, w) => sum + w, 0) / 10_000;
+  for (const [i, weight] of plan.liquidityBps.entries()) {
+    const exchange = market.exchanges[i];
+    if (weight === 0 || !exchange) continue;
+    parts.push(
+      `Provide ${base}-${quote} liquidity on ${exchange.name} with ${weight / 100}%, where fees lately paid ${percent(exchange.feeApr)}.`,
+    );
+  }
+  const placed = [...plan.weightsBps, ...plan.liquidityBps].reduce((sum, w) => sum + w, 0);
+  const idle = 1 - placed / 10_000;
   if (idle > 0 && lend.length > 0) {
     parts.push(`Keep ${Math.round(idle * 100)}% idle, because too few pools are open.`);
   }
@@ -70,7 +83,13 @@ export function decide(
   return {
     plan: chosen.plan,
     note: pick?.note ?? explain(market, chosen),
-    evidence: { v: 2, by: pick?.by ?? "optimiser", amount, apr: chosen.apr },
+    evidence: {
+      v: 3,
+      by: pick?.by ?? "optimiser",
+      amount,
+      apr: chosen.apr,
+      fees: limits.trading ? market.exchanges.map((x) => x.feeApr) : [],
+    },
   };
 }
 
@@ -84,10 +103,12 @@ export function decodeEvidence(bytes: Uint8Array): Evidence | null {
   try {
     const value = JSON.parse(new TextDecoder().decode(bytes));
     const ok =
-      value?.v === 2 &&
+      value?.v === 3 &&
       typeof value.by === "string" &&
       typeof value.amount === "number" &&
-      typeof value.apr === "number";
+      typeof value.apr === "number" &&
+      Array.isArray(value.fees) &&
+      value.fees.every((x: unknown) => typeof x === "number" && x >= 0 && x < 1);
     return ok ? (value as Evidence) : null;
   } catch {
     return null;

@@ -1,10 +1,22 @@
-import { borrowApr, type Market, shift, supplyApr } from "./market.ts";
+import { borrowApr, canTrade, type Market, shift, supplyApr } from "./market.ts";
+
+/** What a strategy may do on exchanges. */
+export interface Trading {
+  /** Bounds on the share kept as exchange liquidity. */
+  minLiquidityBps: number;
+  maxLiquidityBps: number;
+  /** How far a trade may be from the reference price. */
+  maxGapBps: number;
+  arbitrage: boolean;
+}
 
 /** Limits a plan must respect. They mirror the mandate stored on chain. */
 export interface Limits {
   maxWeightBps: number;
   /** 0 means the strategy may not borrow. */
   maxLtvBps: number;
+  /** `null` keeps the strategy off exchanges. */
+  trading: Trading | null;
 }
 
 export interface Carry {
@@ -14,7 +26,10 @@ export interface Carry {
 }
 
 export interface Plan {
+  /** Share lent in each pool. */
   weightsBps: number[];
+  /** Share kept as liquidity on each exchange. Empty if it does not trade. */
+  liquidityBps: number[];
   carry: Carry | null;
 }
 
@@ -33,6 +48,7 @@ export interface Candidate {
 }
 
 const STEP_BPS = 500;
+const LIQUIDITY_STEP_BPS = 1_000;
 /** The loan must stay healthy if the base asset falls by about a quarter. */
 const HEALTH_MARGIN = 1.35;
 
@@ -74,6 +90,15 @@ export function expectedApr(market: Market, plan: Plan, amount: number): number 
     const share = weight / 10_000;
     apr += share * supplyApr(shift(venue.base, { supplied: amount * share }));
   }
+  for (const [i, weight] of plan.liquidityBps.entries()) {
+    const exchange = market.exchanges[i];
+    if (!exchange) return null;
+    // Half of the money becomes the other asset. Fees are shared with it.
+    const added = (amount * weight) / 10_000 / 2;
+    if (weight > 0) {
+      apr += (weight / 10_000) * exchange.feeApr * (exchange.base / (exchange.base + added));
+    }
+  }
   const { carry } = plan;
   if (!carry || carry.ltvBps === 0) return apr;
 
@@ -105,6 +130,22 @@ function* splits(open: boolean[], maxBps: number, left: number): Generator<numbe
   }
 }
 
+/** Every split of liquidity the limits and today's prices allow. */
+function liquidity(market: Market, trading: Trading | null): number[][] {
+  if (!trading) return [[]];
+  const usable = market.exchanges.map((_, i) => canTrade(market, i, trading.maxGapBps));
+  let found: number[][] = [[]];
+  for (const open of usable) {
+    found = found.flatMap((start) => {
+      const left = trading.maxLiquidityBps - start.reduce((sum, w) => sum + w, 0);
+      const most = open ? left : 0;
+      const steps = Math.floor(most / LIQUIDITY_STEP_BPS) + 1;
+      return Array.from({ length: steps }, (_, i) => [...start, i * LIQUIDITY_STEP_BPS]);
+    });
+  }
+  return found.filter((w) => w.reduce((sum, x) => sum + x, 0) >= trading.minLiquidityBps);
+}
+
 /** Every carry the limits allow, starting with none. */
 function* carries(venues: number, maxLtvBps: number): Generator<Carry | null> {
   yield null;
@@ -127,13 +168,18 @@ export function rank(market: Market, limits: Limits, amount: number): Candidate[
   const open = market.venues.map(isOpen);
   // With too few open pools for the limits, the rest of the money stays idle.
   const room = open.filter(Boolean).length * limits.maxWeightBps;
-  const invested = Math.min(10_000, Math.floor(room / STEP_BPS) * STEP_BPS);
-  for (const weightsBps of splits(open, limits.maxWeightBps, invested)) {
-    for (const carry of carries(count, limits.maxLtvBps)) {
-      if (carry && !weightsBps[carry.borrowFrom]) continue;
-      const plan = { weightsBps, carry };
-      const apr = expectedApr(market, plan, amount);
-      if (apr !== null) found.push({ plan, apr });
+  for (const liquidityBps of liquidity(market, limits.trading)) {
+    const traded = liquidityBps.reduce((sum, w) => sum + w, 0);
+    const lent = Math.min(10_000 - traded, Math.floor(room / STEP_BPS) * STEP_BPS);
+    // The contract does not mix a loan with liquidity.
+    const maxLtvBps = traded > 0 ? 0 : limits.maxLtvBps;
+    for (const weightsBps of splits(open, limits.maxWeightBps, lent)) {
+      for (const carry of carries(count, maxLtvBps)) {
+        if (carry && !weightsBps[carry.borrowFrom]) continue;
+        const plan = { weightsBps, liquidityBps, carry };
+        const apr = expectedApr(market, plan, amount);
+        if (apr !== null) found.push({ plan, apr });
+      }
     }
   }
   return found.sort((a, b) => b.apr - a.apr);
@@ -143,6 +189,6 @@ export function samePlan(a: Plan, b: Plan): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
-function canonical({ weightsBps, carry }: Plan) {
-  return [weightsBps, carry && [carry.borrowFrom, carry.lendTo, carry.ltvBps]];
+function canonical({ weightsBps, liquidityBps, carry }: Plan) {
+  return [weightsBps, liquidityBps, carry && [carry.borrowFrom, carry.lendTo, carry.ltvBps]];
 }

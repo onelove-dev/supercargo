@@ -49,6 +49,40 @@ export const VENUES: VenueInfo[] = [
   },
 ];
 
+export type ExchangeKind = "Aquarius" | "Soroswap";
+
+export interface ExchangeInfo extends VenueInfo {
+  kind: ExchangeKind;
+  /** The part of every trade that goes to the people who provide liquidity. */
+  fee: number;
+}
+
+/** Pools that trade XLM against the same USDC that Blend lends. */
+export const EXCHANGES: ExchangeInfo[] = [
+  {
+    name: "Aquarius",
+    kind: "Aquarius",
+    address: "CBXVVJ5BOTUVRPXUY54LXFILWC4ZTJWRP2GIVHBMOEAOPHSLGHBG3NNP",
+    fee: 0.003,
+  },
+  {
+    name: "Aquarius (0.1% fee)",
+    kind: "Aquarius",
+    address: "CAM2FIEZINPFYA6T6ACWHBJVIOJSJHGMTCSPJK7HFWBRGU2PLU2BED4F",
+    fee: 0.001,
+  },
+  {
+    name: "Soroswap",
+    kind: "Soroswap",
+    address: "CBR76WMT6J733CCVBP23M2EL5QGP5HXLPEFNFZGZ7IB6QHOJAHP7YM3V",
+    fee: 0.003,
+  },
+];
+
+/** Reflector's feed of prices from outside Stellar. The reference for trades. */
+export const PRICE_FEED = "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63";
+
+/** The oracle Blend's testnet pools use. A mock whose prices are set by hand. */
 export const ORACLE = "CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI";
 
 export const REGISTRY: string = deployment.registry;
@@ -69,7 +103,8 @@ export function otherAsset(address: string): AssetInfo {
 
 export function venueName(address: string): string {
   return (
-    VENUES.find((v) => v.address === address)?.name ?? `${address.slice(0, 4)}…${address.slice(-4)}`
+    [...VENUES, ...EXCHANGES].find((v) => v.address === address)?.name ??
+    `${address.slice(0, 4)}…${address.slice(-4)}`
   );
 }
 

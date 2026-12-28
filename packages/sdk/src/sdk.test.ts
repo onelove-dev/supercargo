@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fromUnits, toUnits } from "./amount.ts";
+import { findArbitrage, roundTrip } from "./arbitrage.ts";
 import { decide, decodeEvidence, encodeEvidence, replay } from "./decision.ts";
 import { market, reserve } from "./fixtures.ts";
 import { borrowApr, flip, fromReading, marketFor, supplyApr } from "./market.ts";
@@ -9,8 +10,8 @@ import { assessRisk } from "./risk.ts";
 import { patiently } from "./rpc.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
-const LEND = { maxWeightBps: 7_000, maxLtvBps: 0 };
-const CARRY = { maxWeightBps: 7_000, maxLtvBps: 4_000 };
+const LEND = { maxWeightBps: 7_000, maxLtvBps: 0, trading: null };
+const CARRY = { maxWeightBps: 7_000, maxLtvBps: 4_000, trading: null };
 
 test("interest follows the three parts of the curve", () => {
   near(borrowApr(reserve({ borrowed: 250_000 })), 0.03);
@@ -23,7 +24,7 @@ test("interest follows the three parts of the curve", () => {
 
 test("the best lending plan fills the better pool up to the limit", () => {
   const best = rank(market(), LEND, 100)[0];
-  assert.deepEqual(best?.plan, { weightsBps: [3_000, 7_000], carry: null });
+  assert.deepEqual(best?.plan, { weightsBps: [3_000, 7_000], liquidityBps: [], carry: null });
 });
 
 test("a plan never breaks its limits", () => {
@@ -51,7 +52,7 @@ test("a carry is used only when lending pays more than borrowing", () => {
 });
 
 test("a large deposit is worth less than a small one, because it moves rates", () => {
-  const plan = { weightsBps: [5_000, 5_000], carry: null };
+  const plan = { weightsBps: [5_000, 5_000], liquidityBps: [], carry: null };
   const small = expectedApr(market(), plan, 100) ?? 0;
   const large = expectedApr(market(), plan, 1_000_000) ?? 0;
   assert.ok(large < small);
@@ -61,14 +62,14 @@ test("a pool with a warning status gets no money, and the rest stays idle", () =
   const troubled = market();
   if (troubled.venues[1]) troubled.venues[1].status = 3;
   const plans = rank(troubled, CARRY, 100).map((c) => c.plan);
-  assert.deepEqual(plans, [{ weightsBps: [7_000, 0], carry: null }]);
+  assert.deepEqual(plans, [{ weightsBps: [7_000, 0], liquidityBps: [], carry: null }]);
 });
 
 test("with every pool in trouble, everything stays idle", () => {
   const closed = market();
   for (const v of closed.venues) v.status = 2;
   const best = rank(closed, CARRY, 100);
-  assert.deepEqual(best, [{ plan: { weightsBps: [0, 0], carry: null }, apr: 0 }]);
+  assert.deepEqual(best, [{ plan: { weightsBps: [0, 0], liquidityBps: [], carry: null }, apr: 0 }]);
 });
 
 test("a market can face either asset", () => {
@@ -81,7 +82,7 @@ test("a market can face either asset", () => {
 });
 
 test("risk follows the rules, the debt and how easily money can leave", () => {
-  const plan = { weightsBps: [5_000, 5_000], carry: null };
+  const plan = { weightsBps: [5_000, 5_000], liquidityBps: [], carry: null };
   assert.equal(assessRisk(market(), LEND, plan).level, "Lower");
   assert.equal(assessRisk(market(), CARRY, plan).level, "Medium");
   const tight = market();
@@ -119,6 +120,8 @@ function reading() {
     value: 250n * 10_000_000n,
     base_price: 4_000_000n,
     quote_price: 10_000_000n,
+    rate: 2_500_000_000_000n,
+    markets: [],
     venues: market().venues.map((v) => ({
       status: v.status,
       take: v.base.take * 1e7,
@@ -126,7 +129,7 @@ function reading() {
     })),
   };
 }
-const PAIR = { asset: "XLM", quote: "USDC", venues: ["A", "B"] };
+const PAIR = { asset: "XLM", quote: "USDC", venues: ["A", "B"], exchanges: [] };
 
 test("a decision can be run again on what the contract saw", () => {
   const { plan, evidence, note } = decide(market(), CARRY, 250);
@@ -142,12 +145,12 @@ test("a claim that does not fit what the contract saw is exposed", () => {
   const { plan, evidence } = decide(market(), CARRY, 250);
   const seen = { market: fromReading(reading(), PAIR, 1), limits: CARRY, amount: 250 };
   assert.equal(replay(plan, seen, evidence.apr + 0.01).matches, false);
-  const broken = { weightsBps: [10_000, 0], carry: null };
+  const broken = { weightsBps: [10_000, 0], liquidityBps: [], carry: null };
   assert.equal(replay(broken, seen, evidence.apr).rank, 0);
 });
 
 test("a model cannot pick a plan outside the limits", () => {
-  const plan = { weightsBps: [0, 10_000], carry: null };
+  const plan = { weightsBps: [0, 10_000], liquidityBps: [], carry: null };
   assert.throws(() => decide(market(), LEND, 100, { plan, note: "", by: "model" }));
 });
 
@@ -182,4 +185,58 @@ test("a busy server is asked again, but a real error is not repeated", async () 
   };
   await assert.rejects(patiently(refused, [0, 0, 0]), /#5/);
   assert.equal(asked, 1);
+});
+
+const exchange = (address: string, base: number, quote: number, feeApr = 0) => ({
+  address,
+  name: address,
+  base,
+  quote,
+  fee: 0.003,
+  feeApr,
+});
+/** The reference says 2.5 base per quote. */
+const trading = (...exchanges: ReturnType<typeof exchange>[]) => market({ exchanges });
+const MIXED = {
+  maxWeightBps: 7_000,
+  maxLtvBps: 0,
+  trading: { minLiquidityBps: 3_000, maxLiquidityBps: 6_000, maxGapBps: 500, arbitrage: true },
+};
+
+test("liquidity stays inside the creator's bounds", () => {
+  const plans = rank(
+    trading(exchange("X", 25_000, 10_000), exchange("Y", 25_000, 10_000)),
+    MIXED,
+    10,
+  );
+  assert.ok(plans.length > 0);
+  for (const { plan } of plans) {
+    const traded = plan.liquidityBps.reduce((a, b) => a + b);
+    assert.ok(traded >= 3_000 && traded <= 6_000);
+    assert.equal(traded + plan.weightsBps.reduce((a, b) => a + b), 10_000);
+  }
+});
+
+test("no liquidity goes to an exchange with a disputed price", () => {
+  const off = exchange("Z", 35_000, 10_000, 0.9);
+  const seen = trading(exchange("X", 25_000, 10_000), exchange("Y", 25_500, 10_000), off);
+  assert.ok(rank(seen, MIXED, 10).every(({ plan }) => plan.liquidityBps[2] === 0));
+  // One pool alone cannot vouch for a price.
+  assert.equal(rank(trading(exchange("X", 25_000, 10_000), off), MIXED, 10).length, 0);
+});
+
+test("arbitrage finds the most profitable size", () => {
+  const seen = trading(exchange("X", 25_000, 10_000), exchange("Y", 35_000, 10_000));
+  const found = findArbitrage(seen, 1_000_000);
+  assert.ok(found && found.buy === 0 && found.sell === 1);
+  const [x, y] = seen.exchanges as [ReturnType<typeof exchange>, ReturnType<typeof exchange>];
+  for (const other of [found.amount * 0.9, found.amount * 1.1]) {
+    assert.ok(roundTrip(other, x, y) < found.profit);
+  }
+  assert.ok((findArbitrage(seen, 10)?.amount ?? 0) <= 10);
+  // The fees eat a small difference.
+  assert.equal(
+    findArbitrage(trading(exchange("X", 25_000, 10_000), exchange("Y", 25_050, 10_000)), 100),
+    null,
+  );
 });
