@@ -38,13 +38,30 @@ pub struct Carry {
     pub ltv_bps: u32,
 }
 
+/// An optional carry. Soroban cannot store `Option` of a custom struct.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CarryPlan {
+    Off,
+    On(Carry),
+}
+
+impl CarryPlan {
+    pub fn as_ref(&self) -> Option<&Carry> {
+        match self {
+            CarryPlan::Off => None,
+            CarryPlan::On(carry) => Some(carry),
+        }
+    }
+}
+
 /// Where the money should be right now. The operator can change it, within the
 /// mandate. Weights that sum to less than 100% leave the rest idle.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Plan {
     pub weights: Vec<u32>,
-    pub carry: Option<Carry>,
+    pub carry: CarryPlan,
 }
 
 /// Why a plan was chosen: a sentence for people, and the data it was based on.
