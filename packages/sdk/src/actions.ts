@@ -1,0 +1,182 @@
+import {
+  type Account,
+  Asset,
+  BASE_FEE,
+  contract,
+  type Keypair,
+  Operation,
+  rpc,
+  TransactionBuilder,
+} from "@stellar/stellar-sdk";
+import { toUnits } from "./amount.ts";
+import { type AssetInfo, NETWORK, USDC, VENUES, XLM } from "./config.ts";
+import { registryContract, type Signer, strategyContract, toRawPlan } from "./contracts.ts";
+import { type Decision, encodeEvidence } from "./decision.ts";
+import type { Limits } from "./optimise.ts";
+import { address, server, view } from "./rpc.ts";
+import type { Strategy } from "./strategies.ts";
+
+export interface Terms {
+  name: string;
+  limits: Limits;
+  creatorFeeBps: number;
+  minDeposit: number;
+  /** Seconds between two rebalances. */
+  cooldown: number;
+}
+
+export interface Sent<T> {
+  hash: string;
+  result: T;
+}
+
+export function keypairSigner(keypair: Keypair): Signer {
+  const { signTransaction } = contract.basicNodeSigner(keypair, NETWORK.passphrase);
+  return { publicKey: keypair.publicKey(), signTransaction };
+}
+
+/** Allow half a percent of movement between quoting and landing. */
+const withSlippage = (units: bigint) => (units * 995n) / 1000n;
+
+/*
+ * The build functions simulate a call and return it unsigned. Nothing happens
+ * until someone signs, so they are safe to hand to an AI agent.
+ */
+
+export async function buildPublish(
+  creator: string,
+  operator: string,
+  terms: Terms,
+  decision: Decision,
+  bond: number,
+  signer?: Signer,
+) {
+  const { limits } = terms;
+  const evidence = encodeEvidence(decision.evidence);
+  return registryContract({ publicKey: creator, ...signer }).publish({
+    creator,
+    operator,
+    mandate: {
+      name: terms.name,
+      asset: XLM.address,
+      quote: limits.maxLtvBps > 0 ? USDC.address : undefined,
+      venues: VENUES.map((v) => v.address),
+      max_weight_bps: limits.maxWeightBps,
+      max_ltv_bps: limits.maxLtvBps,
+      cooldown: BigInt(terms.cooldown),
+      creator_fee_bps: terms.creatorFeeBps,
+      min_deposit: toUnits(terms.minDeposit),
+    },
+    plan: toRawPlan(decision.plan),
+    memo: { note: decision.note, evidence },
+    bond: toUnits(bond),
+  });
+}
+
+export async function buildJoin(s: Strategy, from: string, amount: bigint, signer?: Signer) {
+  const expected = s.sharePrice > 0 ? Number(amount) / s.sharePrice : 0;
+  return strategyContract(s.id, { publicKey: from, ...signer }).join({
+    from,
+    amount,
+    min_shares: withSlippage(BigInt(Math.floor(expected))),
+  });
+}
+
+export async function buildExit(s: Strategy, from: string, shares: bigint, signer?: Signer) {
+  // Part of the value can be paid in the quote asset, and fees come off profit,
+  // so the floor is on the principal: what the shares are worth in base alone.
+  const base = s.idle + s.supplied.reduce((sum, x) => sum + x, 0);
+  const perShare = s.totalShares > 0 ? Math.min(base, s.value) / s.totalShares : 0;
+  const fees = 1 - (s.creatorFeeBps + s.protocolFeeBps) / 10_000;
+  return strategyContract(s.id, { publicKey: from, ...signer }).exit({
+    from,
+    shares,
+    min_base: withSlippage(BigInt(Math.floor(Number(shares) * perShare * fees))),
+  });
+}
+
+export async function buildRebalance(s: Strategy, decision: Decision, signer?: Signer) {
+  return strategyContract(s.id, { publicKey: s.operator, ...signer }).rebalance({
+    plan: toRawPlan(decision.plan),
+    memo: { note: decision.note, evidence: encodeEvidence(decision.evidence) },
+  });
+}
+
+export async function buildClaim(id: string, who: string, token: string, signer?: Signer) {
+  return strategyContract(id, { publicKey: who, ...signer }).claim({ who, token });
+}
+
+export async function getOwed(id: string, who: string, token: string): Promise<bigint> {
+  return (await strategyContract(id).owed({ who, token })).result;
+}
+
+/** The ledger ran the transaction and refused it. Nothing moved. */
+export class TransactionFailed extends Error {
+  hash: string;
+  constructor(hash: string) {
+    super("The pools moved while this was being signed. Nothing was spent except the network fee.");
+    this.name = "TransactionFailed";
+    this.hash = hash;
+  }
+}
+
+/** Sign, send, and wait until the ledger has it. */
+export async function send<T>(
+  tx: contract.AssembledTransaction<contract.Result<T>>,
+): Promise<Sent<T>> {
+  // Surface a contract error before asking anyone to sign.
+  tx.result.unwrap();
+  const sent = await tx.signAndSend();
+  const hash = sent.sendTransactionResponse?.hash;
+  if (!hash) throw new Error("The network did not accept the transaction");
+  if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
+    throw new TransactionFailed(hash);
+  }
+  return { hash, result: sent.result.unwrap() };
+}
+
+/** Build and send, and try once more with fresh data if the pools moved. */
+export async function perform<T>(
+  build: () => Promise<contract.AssembledTransaction<contract.Result<T>>>,
+): Promise<Sent<T>> {
+  try {
+    return await send(await build());
+  } catch (error) {
+    if (!(error instanceof TransactionFailed)) throw error;
+    return send(await build());
+  }
+}
+
+/** Submit a transaction somebody signed elsewhere, and wait for it. */
+export async function submitSigned(xdr: string): Promise<{ hash: string; status: string }> {
+  const sent = await server.sendTransaction(TransactionBuilder.fromXDR(xdr, NETWORK.passphrase));
+  if (sent.status === "ERROR") throw new Error("The network rejected the transaction");
+  const final = await server.pollTransaction(sent.hash, { attempts: 30 });
+  return { hash: sent.hash, status: final.status };
+}
+
+export async function getBalance(token: string, who: string): Promise<bigint> {
+  try {
+    return await view<bigint>(token, "balance", address(who));
+  } catch {
+    // The account does not exist yet, or has no trustline.
+    return 0n;
+  }
+}
+
+/** Create a testnet account with free test XLM. */
+export async function fundTestAccount(who: string): Promise<void> {
+  await server.requestAirdrop(who);
+}
+
+/** Let an account hold a classic asset such as USDC. */
+export function buildTrustline(account: Account, asset: AssetInfo) {
+  if (!asset.issuer) throw new Error(`${asset.symbol} needs no trustline`);
+  return new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: NETWORK.passphrase,
+  })
+    .addOperation(Operation.changeTrust({ asset: new Asset(asset.symbol, asset.issuer) }))
+    .setTimeout(300)
+    .build();
+}

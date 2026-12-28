@@ -92,11 +92,7 @@ export async function observe(
   venues: VenueInfo[] = VENUES,
 ): Promise<Market> {
   const price = async (asset: AssetInfo) => {
-    const data = await view<{ price: bigint } | null>(
-      ORACLE,
-      "lastprice",
-      assetKey(asset.address),
-    );
+    const data = await view<{ price: bigint } | null>(ORACLE, "lastprice", assetKey(asset.address));
     if (!data) throw new Error(`The oracle has no price for ${asset.symbol}`);
     return Number(data.price) / SCALE_7;
   };
@@ -121,7 +117,14 @@ export async function observe(
     price(quote),
     Promise.all(venues.map(venue)),
   ]);
-  return { ledger, base: base.address, quote: quote.address, basePrice, quotePrice, venues: states };
+  return {
+    ledger,
+    base: base.address,
+    quote: quote.address,
+    basePrice,
+    quotePrice,
+    venues: states,
+  };
 }
 
 export function utilisation(r: Reserve): number {
