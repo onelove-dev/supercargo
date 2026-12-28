@@ -102,6 +102,12 @@ export async function buildRebalance(s: Strategy, decision: Decision, signer?: S
   });
 }
 
+/** Record the current share price. Anyone may do this and pay the fee. */
+export async function checkpoint(id: string, signer: Signer): Promise<void> {
+  const tx = await strategyContract(id, signer).checkpoint();
+  await tx.signAndSend();
+}
+
 export async function buildClaim(id: string, who: string, token: string, signer?: Signer) {
   return strategyContract(id, { publicKey: who, ...signer }).claim({ who, token });
 }

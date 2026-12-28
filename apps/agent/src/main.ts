@@ -3,6 +3,7 @@ import {
   borrowApr,
   buildExit,
   buildJoin,
+  checkpoint,
   explorerUrl,
   fromUnits,
   getHolding,
@@ -26,9 +27,14 @@ const HELP = `Usage: pnpm agent <command>
       --style <style>     "lend", or "carry" to also borrow (default: carry)
       --bond <xlm>        First deposit (default: 100)
       --fee <percent>     Your share of profit, up to 30 (default: 10)
-  run [--once]            Look after every strategy this key operates
+  run [options]           Look after every strategy this key operates
+      --once              Do one round and stop
+      --minutes <n>       Pause between rounds (default: 10)
   demo                    Publish, join and leave a strategy with test accounts
 `;
+
+/** Seconds between points in the track record. The contract keeps one per half hour. */
+const CHECKPOINT_EVERY = 1_800;
 
 const percent = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(2)}%`);
 const log = (...parts: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...parts);
@@ -83,7 +89,11 @@ async function tend() {
   for (const strategy of await mine(signer)) {
     const r = await review(strategy);
     log(`${strategy.name}: earning ${percent(r.now)}, best plan ${percent(r.next)}, ${r.action}`);
-    if (r.action !== "rebalance") continue;
+    if (r.action !== "rebalance") {
+      const recorded = strategy.history.at(-1)?.time ?? 0;
+      if (Date.now() / 1000 - recorded >= CHECKPOINT_EVERY) await checkpoint(strategy.id, signer);
+      continue;
+    }
     const { hash } = await rebalance(r, signer);
     log(r.decision.note);
     log(explorerUrl("tx", hash));

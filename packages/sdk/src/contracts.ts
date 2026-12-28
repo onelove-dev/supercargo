@@ -77,6 +77,7 @@ export interface StrategyContract {
   }): Tx<Result<{ base: bigint; quote: bigint }>>;
   rebalance(a: { plan: RawPlan; memo: RawMemo }): Tx<Result<bigint>>;
   deleverage(): Tx<Result<bigint>>;
+  checkpoint(): Tx<void>;
   close(): Tx<void>;
   claim(a: { who: string; token: string }): Tx<Result<bigint>>;
   snapshot(): Tx<Result<RawSnapshot>>;
