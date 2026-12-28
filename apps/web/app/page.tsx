@@ -159,7 +159,7 @@ const STEPS = [
   ],
   [
     "Publish it",
-    "Put in the first deposit and your strategy goes live as its own contract on Stellar. Our agent checks the markets every ten minutes and acts when it pays.",
+    "Put in the first deposit and your strategy goes live as its own contract on Stellar. Our agent checks the markets every ten minutes, takes the strategies in turn, and acts when it pays.",
   ],
   [
     "Let others join",

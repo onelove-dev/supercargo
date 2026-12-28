@@ -349,7 +349,8 @@ export function Publish({ market: live }: { market: Market }) {
               <span>
                 <b className="font-semibold">Supercargo’s agent</b>
                 <span className="block text-[15px] text-soft">
-                  It checks the markets every ten minutes and acts when it pays.
+                  It checks the markets every ten minutes, takes the strategies in turn, and acts
+                  when it pays.
                 </span>
               </span>
             </label>
