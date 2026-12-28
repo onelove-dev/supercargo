@@ -1,0 +1,92 @@
+import type { Strategy } from "@supercargo/sdk";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { TestnetNote, Unreachable } from "@/components/chrome";
+import { NameFlags } from "@/components/flag";
+import { loadStrategies } from "@/lib/data";
+import { amount, percent, signed } from "@/lib/format";
+
+export const metadata: Metadata = { title: "Strategies" };
+export const revalidate = 20;
+
+const CELL = "px-4 py-4 text-right tabular-nums";
+
+function Row({ s }: { s: Strategy }) {
+  return (
+    <tr className="relative border-t border-line hover:bg-wash">
+      <td className="py-4 pr-4 pl-5">
+        <Link
+          href={`/app/strategy/${s.id}`}
+          className="flex items-center gap-3.5 font-semibold after:absolute after:inset-0"
+        >
+          <NameFlags name={s.name} />
+          <span>
+            {s.name}
+            <span className="block text-[14px] font-normal text-soft">
+              {s.limits.maxLtvBps > 0 ? "Lends XLM, borrows some USDC" : "Lends XLM only"}
+            </span>
+          </span>
+        </Link>
+      </td>
+      <td className={`${CELL} font-semibold`}>{percent(s.apr)}</td>
+      <td className={`${CELL} hidden sm:table-cell`}>{signed(s.sharePrice - 1)}</td>
+      <td className={`${CELL} hidden sm:table-cell`}>{amount(s.value, 0)} XLM</td>
+      <td className={`${CELL} hidden md:table-cell`}>{s.members}</td>
+      <td className={`${CELL} hidden md:table-cell`}>{s.creatorFeeBps / 100}%</td>
+    </tr>
+  );
+}
+
+export default async function Strategies() {
+  const strategies = await loadStrategies();
+  if (!strategies) return <Unreachable />;
+  const open = strategies.filter((s) => s.open);
+  const total = open.reduce((sum, s) => sum + s.value, 0);
+  const head = "px-4 py-3 text-right font-medium";
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-6">
+        <div>
+          <h1 className="text-[38px] sm:text-[46px]">Strategies</h1>
+          <p className="mt-3 max-w-[56ch] text-[17px] text-soft">
+            {open.length} open, looking after {amount(total, 0)} XLM. Pick one, put in any amount,
+            and leave whenever you like.
+          </p>
+        </div>
+        <Link href="/app/new" className="button-quiet">
+          Publish your own
+        </Link>
+      </div>
+      {open.length === 0 ? (
+        <div className="panel mt-8 p-8">
+          <h2 className="text-[22px]">Nobody has published a strategy yet</h2>
+          <p className="mt-2 mb-5 text-soft">Be the first. It takes about a minute.</p>
+          <Link href="/app/new" className="button">
+            Publish a strategy
+          </Link>
+        </div>
+      ) : (
+        <div className="panel mt-8 overflow-hidden">
+          <table className="w-full border-collapse">
+            <thead className="text-[14px] text-soft">
+              <tr>
+                <th className="py-3 pr-4 pl-5 text-left font-medium">Strategy</th>
+                <th className={head}>Yearly rate now</th>
+                <th className={`${head} hidden sm:table-cell`}>Since launch</th>
+                <th className={`${head} hidden sm:table-cell`}>Holds</th>
+                <th className={`${head} hidden md:table-cell`}>Members</th>
+                <th className={`${head} hidden md:table-cell`}>Creator’s cut of profit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {open.map((s) => (
+                <Row key={s.id} s={s} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <TestnetNote className="mt-4" />
+    </>
+  );
+}
