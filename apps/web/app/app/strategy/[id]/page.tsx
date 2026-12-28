@@ -42,8 +42,11 @@ function Account({ id }: { id: string }) {
   );
 }
 
-const minutes = (seconds: number) =>
-  seconds >= 3600 ? `${seconds / 3600} hours` : `${Math.round(seconds / 60)} minutes`;
+const minutes = (seconds: number) => {
+  const [n, unit] =
+    seconds >= 3600 ? [seconds / 3600, "hour"] : [Math.round(seconds / 60), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+};
 
 export default async function StrategyPage({ params }: Props) {
   const page = await loadStrategy((await params).id);

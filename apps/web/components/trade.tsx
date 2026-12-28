@@ -18,7 +18,7 @@ import {
   XLM,
 } from "@supercargo/sdk";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { explainError } from "@/lib/errors";
 import { amount, percent, signed } from "@/lib/format";
 import { refreshLedger } from "@/lib/refresh";
@@ -65,6 +65,9 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
   useEffect(() => {
     load().catch((e) => setError(explainError(e)));
   }, [load]);
+
+  // Phones and desktops each get a copy of this panel, so ids must differ.
+  const id = useId();
 
   const act = async (work: () => Promise<Done>) => {
     setBusy(true);
@@ -169,7 +172,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
             }}
           >
             <div className="flex items-baseline justify-between">
-              <label htmlFor="deposit" className="font-semibold">
+              <label htmlFor={`${id}-deposit`} className="font-semibold">
                 Amount in XLM
               </label>
               {xlm !== null && (
@@ -183,7 +186,7 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
               )}
             </div>
             <input
-              id="deposit"
+              id={`${id}-deposit`}
               className="field text-[20px] tabular-nums"
               inputMode="decimal"
               autoComplete="off"
@@ -220,11 +223,11 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
           </form>
         ) : held ? (
           <div className="grid gap-3">
-            <label htmlFor="share" className="flex justify-between font-semibold">
+            <label htmlFor={`${id}-share`} className="flex justify-between font-semibold">
               How much to take out <span className="tabular-nums">{share}%</span>
             </label>
             <input
-              id="share"
+              id={`${id}-share`}
               type="range"
               min={5}
               max={100}
