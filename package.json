@@ -1,0 +1,23 @@
+{
+  "name": "supercargo",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "packageManager": "pnpm@12.10.1",
+  "scripts": {
+    "dev": "pnpm --filter @supercargo/web dev",
+    "build": "pnpm --filter @supercargo/web build",
+    "agent": "pnpm --filter @supercargo/agent start",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "pnpm -r --parallel test",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "^24.0.0",
+    "typescript": "~6.0.3"
+  }
+}
