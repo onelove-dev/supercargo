@@ -1,0 +1,19 @@
+[package]
+name = "supercargo-strategy"
+description = "One strategy: holds members' money and follows a fixed mandate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+supercargo-interfaces = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+supercargo-mock-pool = { path = "../mock-pool" }
