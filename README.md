@@ -12,7 +12,7 @@ On old merchant ships, the supercargo was the officer who travelled with the own
 
 It runs on Stellar testnet. The contracts are not audited. Do not use them with real money.
 
-## Run it
+## How to run
 
 You need Node 22.18 or newer and [pnpm](https://pnpm.io/installation).
 
