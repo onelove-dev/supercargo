@@ -49,8 +49,8 @@ export default async function Strategies() {
         <div>
           <h1 className="text-[38px] sm:text-[46px]">Strategies</h1>
           <p className="mt-3 max-w-[56ch] text-[17px] text-soft">
-            {open.length} open, looking after {amount(total, 0)} XLM. Pick one, put in any amount,
-            and leave whenever you like.
+            {open.length} open, looking after {amount(total, 0)} XLM. Pick a strategy to put XLM to
+            work. Withdrawals depend on funds available in the pools.
           </p>
         </div>
         <Link href="/app/new" className="button-quiet">

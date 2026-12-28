@@ -293,7 +293,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
 
   tool(
     "publish_strategy",
-    `Publish a strategy other people and agents can join. The first deposit comes from the creator and stays in while it is open. ${acts}`,
+    `Publish a strategy other people and agents can join. The creator's first deposit stays in while the strategy is open and other members hold shares. ${acts}`,
     Draft.extend({
       name: z.string().min(1).max(48),
       feePercent: z.number().min(0).max(30).default(10).describe("Your share of members' profit"),

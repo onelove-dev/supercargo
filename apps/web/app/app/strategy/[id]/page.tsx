@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="border-t border-line pt-8">
+    <section className="min-w-0 border-t border-line pt-8">
       <h2 className="mb-5 text-[24px]">{title}</h2>
       {children}
     </section>
@@ -87,13 +87,13 @@ export default async function StrategyPage({ params }: Props) {
     ],
   ];
   return (
-    <div className="grid items-start gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <div className="lg:col-start-1">
+    <div className="grid grid-cols-1 items-start gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="min-w-0 lg:col-start-1">
         <NameFlags name={s.name} size={44} />
         <h1 className="mt-4 text-[38px] sm:text-[46px]">{s.name}</h1>
         <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
           {figures.map(([label, value]) => (
-            <div key={label} className="flex flex-col justify-between gap-1">
+            <div key={label} className="flex min-w-0 flex-col justify-between gap-1">
               <dt className="text-[14px] leading-snug text-soft">{label}</dt>
               <dd className="text-[24px] font-bold tracking-tight tabular-nums">{value}</dd>
             </div>
@@ -101,10 +101,10 @@ export default async function StrategyPage({ params }: Props) {
         </dl>
         <TestnetNote className="mt-5" />
       </div>
-      <aside className="lg:sticky lg:top-[92px] lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <aside className="min-w-0 lg:sticky lg:top-[92px] lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <Trade strategy={s} />
       </aside>
-      <div className="grid gap-10 lg:col-start-1">
+      <div className="grid min-w-0 grid-cols-1 gap-10 lg:col-start-1">
         <Section title="Where the money is">
           <Allocation strategy={s} />
         </Section>
@@ -115,9 +115,12 @@ export default async function StrategyPage({ params }: Props) {
           <Decisions decisions={decisions} />
         </Section>
         <Section title="Rules nobody can change">
-          <dl className="grid gap-x-8 sm:grid-cols-2">
+          <dl className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
             {rules.map(([label, value]) => (
-              <div key={label} className="flex justify-between gap-4 border-b border-line py-3">
+              <div
+                key={label}
+                className="flex min-w-0 justify-between gap-4 border-b border-line py-3"
+              >
                 <dt className="text-soft">{label}</dt>
                 <dd className="text-right font-medium">{value}</dd>
               </div>
@@ -126,7 +129,7 @@ export default async function StrategyPage({ params }: Props) {
           <p className="mt-4 text-[15px] text-soft">
             The agent can move money between these pools and nowhere else. It has no way to
             withdraw. The creator can hand the agent’s job to another key, or close the strategy to
-            new deposits. You can take your money out either way.
+            new deposits. Withdrawals depend on funds available in the pools.
           </p>
         </Section>
       </div>

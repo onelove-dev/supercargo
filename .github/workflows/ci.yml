@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup target add wasm32v1-none
+      - run: rustup install
       - uses: Swatinem/rust-cache@v2
       - uses: stellar/stellar-cli@v30.0.1
       - run: stellar contract build

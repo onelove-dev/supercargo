@@ -3,10 +3,11 @@ import {
   Asset,
   BASE_FEE,
   contract,
-  type Keypair,
+  Keypair,
   Operation,
   rpc,
   TransactionBuilder,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { toUnits } from "./amount.ts";
 import { type AssetInfo, NETWORK, otherAsset, USDC, VENUES } from "./config.ts";
@@ -156,7 +157,9 @@ export async function perform<T>(
 }
 
 /** Submit a transaction somebody signed elsewhere, and wait for it. */
-export async function submitSigned(xdr: string): Promise<{ hash: string; status: string }> {
+export async function submitSigned(
+  xdr: string,
+): Promise<{ hash: string; status: rpc.Api.GetTransactionStatus }> {
   const sent = await server.sendTransaction(TransactionBuilder.fromXDR(xdr, NETWORK.passphrase));
   if (sent.status === "ERROR") throw new Error("The network rejected the transaction");
   const final = await server.pollTransaction(sent.hash, { attempts: 30 });
@@ -214,4 +217,40 @@ export function buildTrustline(account: Account, asset: AssetInfo) {
     .addOperation(Operation.changeTrust({ asset: new Asset(asset.symbol, asset.issuer) }))
     .setTimeout(300)
     .build();
+}
+
+export async function hasTrustline(who: string, asset: AssetInfo): Promise<boolean> {
+  if (!asset.issuer) return true;
+  const key = xdr.LedgerKey.trustline(
+    new xdr.LedgerKeyTrustLine({
+      accountId: Keypair.fromPublicKey(who).xdrAccountId(),
+      asset: new Asset(asset.symbol, asset.issuer).toTrustLineXdrObject(),
+    }),
+  );
+  const { entries } = await server.getLedgerEntries(key);
+  return entries.length > 0;
+}
+
+export async function ensureTrustline(signer: Signer, asset: AssetInfo): Promise<void> {
+  if (await hasTrustline(signer.publicKey, asset)) return;
+  const tx = buildTrustline(await server.getAccount(signer.publicKey), asset);
+  const { signedTxXdr, error } = await signer.signTransaction(tx.toXDR(), {
+    address: signer.publicKey,
+    networkPassphrase: NETWORK.passphrase,
+  });
+  if (error || !signedTxXdr) {
+    throw new Error(error?.message || `Your wallet did not sign the ${asset.symbol} setup.`);
+  }
+
+  let status: rpc.Api.GetTransactionStatus;
+  try {
+    ({ status } = await submitSigned(signedTxXdr));
+  } catch (cause) {
+    throw new Error(`Could not set up ${asset.symbol}. Check your XLM balance and try again.`, {
+      cause,
+    });
+  }
+  if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+    throw new Error(`The network did not confirm the ${asset.symbol} setup. Try again.`);
+  }
 }
