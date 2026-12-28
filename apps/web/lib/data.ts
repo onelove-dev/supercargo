@@ -1,0 +1,49 @@
+import {
+  getDecisions,
+  getStrategy,
+  isStrategy,
+  type LoggedDecision,
+  listStrategies,
+  type Market,
+  observe,
+  type Strategy,
+} from "@supercargo/sdk";
+import { unstable_cache } from "next/cache";
+import { LEDGER } from "./tag";
+
+/** Share one ledger read between visitors for a few seconds. */
+const recent = { revalidate: 20, tags: [LEDGER] };
+
+/** The ledger can be unreachable. Pages then say so instead of breaking. */
+async function attempt<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    console.error("Could not read the ledger:", (error as Error).message);
+    return null;
+  }
+}
+
+export const loadStrategies = (): Promise<Strategy[] | null> =>
+  attempt(unstable_cache(listStrategies, ["strategies"], recent));
+
+export const loadMarket = (): Promise<Market | null> =>
+  attempt(unstable_cache(() => observe(), ["market"], recent));
+
+export interface StrategyPage {
+  strategy: Strategy;
+  decisions: LoggedDecision[];
+}
+
+/** `undefined` if there is no such strategy, `null` if the ledger is unreachable. */
+export async function loadStrategy(id: string): Promise<StrategyPage | null | undefined> {
+  if (!/^C[A-Z2-7]{55}$/.test(id)) return undefined;
+  const known = await attempt(() => isStrategy(id));
+  if (known === null) return null;
+  if (!known) return undefined;
+  const read = async () => {
+    const strategy = await getStrategy(id);
+    return { strategy, decisions: await getDecisions(strategy) };
+  };
+  return attempt(unstable_cache(read, ["strategy", id], recent));
+}
