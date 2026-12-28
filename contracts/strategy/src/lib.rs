@@ -43,7 +43,7 @@ const LAST_SHORTFALL_MARGIN_BPS: u32 = 3_000;
 /// How far the debt may drift over its limit before anyone can reduce it.
 const LTV_TOLERANCE_BPS: u32 = 300;
 /// Share price history: at most one point per interval, and this many points.
-const CHECKPOINT_INTERVAL: u64 = 600;
+const CHECKPOINT_INTERVAL: u64 = 1_800;
 const MAX_CHECKPOINTS: u32 = 120;
 
 #[contract]
@@ -322,6 +322,14 @@ impl Strategy {
         }
         .publish(&e);
         Ok(debt)
+    }
+
+    /// Add the current share price to the history. Anyone may call this, so a
+    /// quiet strategy still has a track record.
+    pub fn checkpoint(e: Env) {
+        storage::extend_instance(&e);
+        let state = storage::state(&e);
+        Self::record(&e, &storage::mandate(&e), &state);
     }
 
     /// Stop new deposits for good. Members can still leave, and the creator's

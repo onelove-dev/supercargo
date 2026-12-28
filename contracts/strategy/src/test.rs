@@ -488,20 +488,23 @@ fn every_decision_is_stored_with_a_hash_of_its_evidence() {
 fn the_track_record_is_measured_and_bounded() {
     let w = World::new();
     let s = w.launch(w.plan(10_000, 0));
-    let user = w.user(1_000 * ONE);
     for i in 1..=130 {
         w.a.set_rates(
             &w.xlm.address,
             &(RATE_SCALE + RATE_SCALE * i / 1_000),
             &RATE_SCALE,
         );
-        w.wait(600);
-        s.join(&user, &ONE, &0);
+        w.wait(1_800);
+        s.checkpoint();
     }
     let history = s.history();
     assert_eq!(history.len(), 120);
     let prices: std::vec::Vec<i128> = history.iter().map(|c| c.share_price).collect();
     assert!(prices.windows(2).all(|p| p[0] < p[1]));
+    // Calling it again straight away replaces the last point.
+    s.checkpoint();
+    s.checkpoint();
+    assert_eq!(s.history().len(), 120);
 }
 
 #[test]
