@@ -9,4 +9,4 @@
 - Changing how plans are scored breaks the replay of decisions already on chain. Bump `v` in `Evidence` and keep the old scoring for old records.
 - `exit` must always touch the same ledger entries, whatever the amounts. Interest accrues between simulation and execution, and an entry that was not simulated makes the transaction fail. A test covers this.
 - Keys live in `.env` or `.keys`. Git ignores both. Never print or commit one.
-- Words on the website are for people who hold XLM. Say what happens to their money, and label testnet rates.
+- Words on the website are for people who hold dollars or XLM. Say what happens to their money, and label testnet rates.

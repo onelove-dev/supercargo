@@ -1,10 +1,10 @@
 # Supercargo
 
-An agent earns on your XLM. It can never withdraw it.
+An agent earns on your dollars. It can never withdraw them.
 
 On old merchant ships, the supercargo was the officer who travelled with the owners' goods and traded them under written orders, for a share of the profit. This is that job, done by an agent on Stellar.
 
-- **People with XLM** join a strategy. An agent lends the money across Blend pools and moves it when another split pays clearly more. If a pool has lent out nearly all its funds, exits wait for repayments.
+- **People with USDC or XLM** join a strategy. An agent lends the money across Blend pools and moves it when another split pays clearly more. If a pool has lent out nearly all its funds, exits wait for repayments.
 - **Creators**, human or AI, publish strategies, put in the first deposit, and earn up to 30% of the profit they make for others.
 - **Other agents** do all of this over MCP.
 
@@ -41,7 +41,7 @@ claude mcp add --transport http supercargo https://supercargo-kohl.vercel.app/ap
 To let an agent sign for itself, run the server over stdio with a key made for the job:
 
 ```bash
-MCP_SECRET=S... MAX_SPEND_XLM=100 pnpm --silent --filter @supercargo/mcp start
+MCP_SECRET=S... MAX_SPEND_USD=20 pnpm --silent --filter @supercargo/mcp start
 ```
 
 ## How it works
@@ -57,9 +57,18 @@ flowchart LR
 1. **Read.** The agent reads each pool's reserves and rate curve from the ledger.
 2. **Plan.** Code scores every plan the strategy's rules allow, including how the deposit itself would move the rates.
 3. **Act.** The agent moves only if the best plan earns at least 0.5 points a year more than the current one.
-4. **Explain.** The operator records its reason and market data with the move. Anyone can replay the decision using those inputs. The website does it in your browser.
+4. **Explain.** The agent stores its reason and the return it expects.
+5. **Record.** In the same transaction the contract reads every pool for itself and stores the figures. Anyone can score all the plans again on them, so an agent cannot make up its data. The website does it in your browser.
 
-If `ANTHROPIC_API_KEY` is set, Claude chooses from the best plans and writes the reason. It picks from a list that code has already checked, so it cannot invent a plan.
+With an [OpenRouter](https://openrouter.ai) key in `OPENROUTER_API_KEY`, a language model chooses from the best plans and writes the reason. It is asked only when a move would be worth making. It picks from a list that code has already checked, so it cannot invent a plan. If it gives no usable answer, the optimiser's first choice stands. The default is Claude Sonnet 5.6, and `OPENROUTER_MODEL` changes it.
+
+### Real rates
+
+The first page also reads three Blend pools on Stellar **mainnet**, and shows what the lend-only rules would do with $1,000 there today. This is for reading only: Supercargo is not deployed on mainnet.
+
+### Risk labels
+
+Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The label comes from what its rules allow (borrowing, and how much) and from the pools it uses now (how much is lent out, and warnings). See [`risk.ts`](packages/sdk/src/risk.ts).
 
 ### What the contract enforces
 
@@ -84,26 +93,26 @@ If `ANTHROPIC_API_KEY` is set, Claude chooses from the best plans and writes the
 
 ## On testnet
 
-|                            |                                                                                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Registry                   | [`CBF7PEQI…WL7RP`](https://stellar.expert/explorer/testnet/contract/CBF7PEQICDBEZ3HXX4PXVGEY5CM3M5B6WIVOGTVXFTOGGV54DBMWL7RP)  |
-| Strategy: Northbound Carry | [`CBP7TICH…VUISTO`](https://stellar.expert/explorer/testnet/contract/CBP7TICHIS4ILHSXPHRKEWLSEAMTNQIKFA6DTMMBIEIZDI53B4VUISTO) |
-| Strategy: Harbour Lending  | [`CD6OD55I…3LUUJ`](https://stellar.expert/explorer/testnet/contract/CD6OD55I6GCEOOZ723RJUD7ZI7RKG4RUD6NPCP3LS6CP2WG765B3LUUJ)  |
-| A member joins             | [`da28b03e…`](https://stellar.expert/explorer/testnet/tx/da28b03eb72591db763c0de1d06d75a4ec9ab8a4bc00861ab3fbc86e6d428171)     |
-| A member leaves            | [`95a910cc…`](https://stellar.expert/explorer/testnet/tx/95a910cc77ed9e09d6fb72b9e78144cc51d23ea7befd46caedc36402b3f8a4b3)     |
-| The agent rebalances       | [`9374a804…`](https://stellar.expert/explorer/testnet/tx/9374a804c312e2d9602da5b86b72ded6bcaf85dcba118b4b036a2626f0946f88)     |
-
-For the rebalance, we published a strategy that started by lending only, although it was allowed to borrow, so the agent had something to improve. Testnet rates have not yet moved enough to cause one by themselves.
+| What                                         | Where                                                                                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Registry                                     | [`CAUVX2YJ…L37SJZ`](https://stellar.expert/explorer/testnet/contract/CAUVX2YJYCVJNGP6GXEWINKR2B3SYCKTHA2P6UA2KH5TTMYFXEL37SJZ)   |
+| Strategy: Harbour Dollars, lends USDC        | [`CDUKWZRW…TSZWWV`](https://stellar.expert/explorer/testnet/contract/CDUKWZRWLA4WBN74GAUIBWEREEPLF7M4THGC4IP3O6ROGBW5Q2TSZWWV)   |
+| Strategy: Northbound Dollars, may borrow XLM | [`CDDYPLEV…4QAYUR`](https://stellar.expert/explorer/testnet/contract/CDDYPLEV2LC327GSDYBYKP6EOMLKLCNW7F6AV3SBYKNJNHAZZH4QAYUR)   |
+| Strategy: First Watch, lends XLM             | [`CDBLQ74Q…A5YJAJ`](https://stellar.expert/explorer/testnet/contract/CDBLQ74QKGD7PV3EVGDD5ZTRKU2LJ5Q43DABOB6DUBLMSQ2G7QA5YJAJ)   |
+| A member joins with USDC                     | [`92a2880f…a43b6f`](https://stellar.expert/explorer/testnet/tx/92a2880f26dc5e0aa5ae6ba198f99129b473bc7278f60e5680e766ef7aa43b6f) |
+| A member leaves                              | [`fa59ad95…5f97f3`](https://stellar.expert/explorer/testnet/tx/fa59ad95f44472c751b06ca3bf2bc9a202e3f668ad7c3af3c856171dd05f97f3) |
 
 ## What is not finished
 
 - **The rates are not realistic.** The Blend pools are real contracts, but testnet has little activity, so they pay far more than pools on mainnet. Their price oracle is a mock.
 - **All the strategies and members so far are ours**, made while building and testing.
 - **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it can look after about 15. If it stops, members can still withdraw when the pools have funds available.
-- **Claude is optional and has not run live yet.** The deterministic optimiser picked every live decision so far.
+- **No AI model has run live yet.** The agent needs an OpenRouter key for that. The optimiser picked every live decision so far.
 - **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
-- **The operator writes the evidence.** The contract stores it without checking it against the pools.
-- **Two pools, one pair.** Strategies lend XLM and can borrow USDC.
+- **The contract records, it does not judge.** It stores what the pools looked like, so a poor choice within the rules can be seen by anyone afterwards, but it is not refused.
+- **Test USDC is limited.** New accounts swap test XLM for it on Stellar's test exchange. We keep some on sale (`pnpm --filter @supercargo/sdk stock`).
+- **Pools with a minimum collateral are not handled.** Both testnet pools have none, but the mainnet ones do. There, a withdrawal from a strategy with a loan could be refused.
+- **Two pools, one pair.** Strategies take USDC or XLM, and can borrow the other one.
 - **No audit.**
 
 ## Work on it
@@ -120,6 +129,8 @@ The deployed strategy was built with Rust 1.99.0 and Stellar CLI 30.0.1. The sam
 stellar contract build && cargo test
 ```
 
+The contract tests include random histories: people join and leave, prices move and interest accrues in any order. After each step nobody may have gained at the cost of others, and in the end everyone must be able to leave.
+
 The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`.
 
 ### Hosting
@@ -130,6 +141,7 @@ The website is a normal Next.js app with `apps/web` as its root, and needs no en
 cd apps/agent
 pnpm run host
 pnpm dlx wrangler secret put AGENT_SECRET
+pnpm dlx wrangler secret put OPENROUTER_API_KEY   # optional
 ```
 
 If you host your own agent, set `AGENT` in `packages/sdk/src/config.ts` to its public key. To run one on your machine instead, use `pnpm agent run`.

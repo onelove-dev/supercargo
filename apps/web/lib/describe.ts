@@ -18,6 +18,8 @@ export function describe(s: Pick<Strategy, "asset" | "limits">): string {
 export function decider(by: string | undefined): string {
   if (!by) return "the operator";
   if (by === "optimiser") return "the optimiser";
-  const words = (by.split("/").at(-1) ?? by).split("-");
+  const model = by.split("/")[1];
+  if (!model) return by;
+  const words = model.split("-");
   return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
