@@ -24,7 +24,7 @@ test("an agent can find, inspect and check a strategy", async () => {
   const { value: one } = await call("get_strategy", { strategy: list[0].id });
   assert.equal(one.name, list[0].name);
   const { value: check } = await call("check_decision", { strategy: list[0].id, index: 0 });
-  assert.equal(check.resultMatches, true);
+  assert.equal(check.claimMatches, true);
 });
 
 test("joining without a key returns an unsigned transaction", async () => {
@@ -32,7 +32,7 @@ test("joining without a key returns an unsigned transaction", async () => {
   const { value: full } = await call("get_strategy", { strategy: list[0].id });
   const { value } = await call("join_strategy", {
     strategy: list[0].id,
-    amountXlm: 5,
+    amount: 5,
     account: full.creator,
   });
   assert.match(value.unsignedTransactionXdr, /^AAAA/);

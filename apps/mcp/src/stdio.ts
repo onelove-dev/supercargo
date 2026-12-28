@@ -14,7 +14,7 @@ serveStdio(() => {
   registerTools(server, {
     siteUrl: process.env.SITE_URL ?? "http://localhost:3000",
     signer,
-    maxSpend: Number(process.env.MAX_SPEND_XLM ?? 100),
+    maxSpend: Number(process.env.MAX_SPEND_USD ?? 20),
   });
   return server;
 });

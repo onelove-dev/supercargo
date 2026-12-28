@@ -1,10 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
+  assetInfo,
   borrowApr,
   buildExit,
   buildJoin,
   buildPublish,
-  type Decision,
+  checkDecision,
   decide,
   explorerUrl,
   fromUnits,
@@ -15,9 +16,10 @@ import {
   isStrategy,
   type Limits,
   listStrategies,
+  marketFor,
   NETWORK,
   observe,
-  replay,
+  otherAsset,
   type Signer,
   type Strategy,
   send,
@@ -35,7 +37,7 @@ export interface ToolOptions {
   /** Where people can look at a strategy and sign with a wallet. */
   siteUrl: string;
   /**
-   * With a signer the tools act for that account, up to `maxSpend` XLM a call.
+   * With a signer the tools act for that account, up to `maxSpend` dollars a call.
    * Without one they return unsigned transactions and never hold a key.
    */
   signer?: Signer;
@@ -46,6 +48,8 @@ const Account = z.string().regex(/^G[A-Z2-7]{55}$/, "A Stellar account starts wi
 const StrategyId = z.string().regex(/^C[A-Z2-7]{55}$/, "A strategy id starts with C");
 const Amount = z.number().positive().max(1_000_000_000);
 const Style = z.enum(["lend", "carry"]);
+const ASSETS = { USDC, XLM };
+const symbolOf = (s: Pick<Strategy, "asset">) => assetInfo(s.asset).symbol;
 
 const percent = (n: number | null) => (n === null ? null : `${(n * 100).toFixed(2)}%`);
 const time = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -55,13 +59,14 @@ const limitsFor = (style: z.infer<typeof Style>): Limits => ({
   maxLtvBps: style === "carry" ? 4_000 : 0,
 });
 
-function describePlan(plan: Strategy["plan"], venues: string[]) {
+function describePlan({ plan, venues, asset }: Pick<Strategy, "plan" | "venues" | "asset">) {
   const name = (i: number) => venueName(venues[i] ?? "");
   return {
     lend: plan.weightsBps.map((w, i) => ({ venue: name(i), share: `${w / 100}%` })),
     carry: plan.carry && {
-      borrowUsdcIn: name(plan.carry.borrowFrom),
-      lendUsdcIn: name(plan.carry.lendTo),
+      asset: otherAsset(asset).symbol,
+      borrowIn: name(plan.carry.borrowFrom),
+      lendIn: name(plan.carry.lendTo),
       debtShareOfCollateral: `${plan.carry.ltvBps / 100}%`,
     },
   };
@@ -72,21 +77,24 @@ function summary(s: Strategy, siteUrl: string) {
     id: s.id,
     name: s.name,
     open: s.open,
+    asset: symbolOf(s),
     expectedYearlyReturnAfterFees: percent(s.apr),
     returnSinceLaunch: percent(s.sharePrice - 1),
-    valueXlm: s.value,
+    value: s.value,
+    valueUsd: s.valueUsd,
     members: s.members,
-    minDepositXlm: s.minDeposit,
+    minDeposit: s.minDeposit,
     creatorShareOfProfit: `${s.creatorFeeBps / 100}%`,
     supercargoShareOfProfit: `${s.protocolFeeBps / 100}%`,
     canBorrow: s.limits.maxLtvBps > 0,
+    risk: s.risk,
     url: `${siteUrl}/app/strategy/${s.id}`,
   };
 }
 
 /** Register every Supercargo tool. Used by the hosted and the local server. */
 export function registerTools(server: McpServer, options: ToolOptions): void {
-  const { siteUrl, signer, maxSpend = 100 } = options;
+  const { siteUrl, signer, maxSpend = 20 } = options;
 
   const reply = (value: unknown) => ({
     content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -125,9 +133,12 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     return { who, own: signer?.publicKey === who ? signer : undefined };
   };
 
-  const checkSpend = (amount: number, own?: Signer) => {
-    if (own && amount > maxSpend) {
-      throw new Error(`This server may spend at most ${maxSpend} XLM per call (MAX_SPEND_XLM).`);
+  const checkSpend = async (amount: number, asset: string, own?: Signer) => {
+    if (!own) return;
+    const { basePrice } = marketFor(await observe(), { asset });
+    if (!(basePrice > 0)) throw new Error("There is no price to check the spending limit with.");
+    if (amount * basePrice > maxSpend) {
+      throw new Error(`This server may spend at most $${maxSpend} per call (MAX_SPEND_USD).`);
     }
   };
 
@@ -201,9 +212,10 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
           mostDebtAgainstCollateral: `${s.limits.maxLtvBps / 100}%`,
           secondsBetweenMoves: s.cooldown,
         },
-        plan: describePlan(s.plan, s.venues),
-        debtUsdc: s.debt,
-        lentUsdc: s.lent,
+        plan: describePlan(s),
+        debt: s.debt,
+        debtLentOnward: s.lent,
+        debtAsset: s.quote && assetInfo(s.quote).symbol,
         creator: s.creator,
         operator: s.operator,
         decisions: decisions.map((d) => ({
@@ -218,21 +230,22 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
 
   tool(
     "check_decision",
-    "Run a past decision again from the market data stored with it on chain, and compare. Shows whether the recorded reasoning holds up.",
+    "Run a past decision again on the pool figures the contract itself recorded with it, and compare with what the agent claimed.",
     z.object({ strategy: StrategyId, index: z.number().int().min(0) }),
     true,
     async ({ strategy, index }) => {
-      await find(strategy);
-      const d = await getDecision(strategy, index);
+      const s = await find(strategy);
+      const d = await getDecision(s, index);
       if (!d) throw new Error("There is no such decision.");
-      if (!d.evidence) return { index, note: d.note, checkable: false };
-      const r = replay(d.plan, d.evidence);
+      const r = checkDecision(s, d);
+      if (!r) return { index, note: d.note, checkable: false };
       return {
         index,
         time: time(d.time),
         note: d.note,
         checkable: true,
-        resultMatches: r.matches,
+        claimMatches: r.matches,
+        claimedReturn: percent(r.claimed),
         rankAmongAllowedPlans: `${r.rank} of ${r.candidates}`,
         expectedReturn: percent(r.apr),
         bestPossibleReturn: percent(r.bestApr),
@@ -256,18 +269,22 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
           strategy: s.id,
           name: s.name,
           shares: h.shares,
-          valueXlm: h.value,
-          paidXlm: h.paid,
+          asset: symbolOf(s),
+          value: h.value,
+          paid: h.paid,
         }));
     },
   );
 
   const Draft = z.object({
-    style: Style.describe('"lend" only lends XLM. "carry" also borrows USDC to lend elsewhere.'),
-    amountXlm: Amount.describe("First deposit. Larger amounts move the rates."),
+    asset: z.enum(["USDC", "XLM"]).default("USDC").describe("What people deposit"),
+    style: Style.describe('"lend" only lends. "carry" also borrows the other asset to lend it.'),
+    amount: Amount.describe("First deposit, in that asset. Larger amounts move the rates."),
   });
-  const draft = async ({ style, amountXlm }: z.infer<typeof Draft>): Promise<Decision> =>
-    decide(await observe(), limitsFor(style), amountXlm);
+  const draft = async ({ asset, style, amount }: z.infer<typeof Draft>) => {
+    const market = marketFor(await observe(), { asset: ASSETS[asset].address });
+    return { market, decision: decide(market, limitsFor(style), amount) };
+  };
 
   tool(
     "propose_strategy",
@@ -275,12 +292,11 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     Draft,
     true,
     async (input) => {
-      const { plan, note, evidence } = await draft(input);
+      const { market, decision } = await draft(input);
+      const { plan, note, evidence } = decision;
+      const venues = market.venues.map((v) => v.address);
       return {
-        plan: describePlan(
-          plan,
-          evidence.market.venues.map((v) => v.address),
-        ),
+        plan: describePlan({ plan, venues, asset: market.base }),
         note,
         expectedYearlyReturnBeforeFees: percent(evidence.apr),
       };
@@ -303,39 +319,42 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     false,
     async (input) => {
       const { who, own } = actor(input.creator);
-      checkSpend(input.amountXlm, own);
+      const asset = ASSETS[input.asset];
+      await checkSpend(input.amount, asset.address, own);
       const terms = {
         name: input.name,
+        asset: asset.address,
         limits: limitsFor(input.style),
         creatorFeeBps: Math.round(input.feePercent * 100),
         minDeposit: 1,
         cooldown: 600,
       };
       const operator = input.operator ?? who;
-      const tx = await buildPublish(who, operator, terms, await draft(input), input.amountXlm, own);
-      const does = `Publish "${input.name}" with a first deposit of ${input.amountXlm} XLM`;
+      const { decision } = await draft(input);
+      const tx = await buildPublish(who, operator, terms, decision, input.amount, own);
+      const does = `Publish "${input.name}" with a first deposit of ${input.amount} ${asset.symbol}`;
       return outcome(tx, own, does, `${siteUrl}/app/new`);
     },
   );
 
   tool(
     "join_strategy",
-    `Deposit XLM into a strategy. ${acts}`,
-    z.object({ strategy: StrategyId, amountXlm: Amount, account: Account.optional() }),
+    `Deposit into a strategy, in the asset it takes. ${acts}`,
+    z.object({ strategy: StrategyId, amount: Amount, account: Account.optional() }),
     false,
-    async ({ strategy, amountXlm, account }) => {
+    async ({ strategy, amount, account }) => {
       const { who, own } = actor(account);
-      checkSpend(amountXlm, own);
       const s = await find(strategy);
-      const tx = await buildJoin(s, who, toUnits(amountXlm), own);
+      await checkSpend(amount, s.asset, own);
+      const tx = await buildJoin(s, who, toUnits(amount), own);
       const url = `${siteUrl}/app/strategy/${s.id}`;
-      return outcome(tx, own, `Deposit ${amountXlm} XLM into "${s.name}"`, url);
+      return outcome(tx, own, `Deposit ${amount} ${symbolOf(s)} into "${s.name}"`, url);
     },
   );
 
   tool(
     "exit_strategy",
-    `Take money out of a strategy, with your share of the result. Pays ${XLM.symbol}, and any carry profit in ${USDC.symbol}. ${acts}`,
+    `Take money out of a strategy, with your share of the result. Pays the asset you put in, and any carry profit in the borrowed one. ${acts}`,
     z.object({
       strategy: StrategyId,
       percent: z.number().positive().max(100).default(100).describe("How much of the holding"),
