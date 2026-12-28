@@ -12,9 +12,9 @@ import {
   getDecisions,
   getHolding,
   getStrategy,
+  isStrategy,
   type Limits,
   listStrategies,
-  listStrategyIds,
   NETWORK,
   observe,
   replay,
@@ -113,7 +113,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
 
   /** Only ever talk to contracts that our registry deployed. */
   const find = async (id: string) => {
-    if (!(await listStrategyIds()).includes(id)) {
+    if (!(await isStrategy(id))) {
       throw new Error("This is not a Supercargo strategy. Use list_strategies to find one.");
     }
     return getStrategy(id);
