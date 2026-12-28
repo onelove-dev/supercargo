@@ -73,7 +73,7 @@ export function decide(
   market: Market,
   limits: Limits,
   amount: number,
-  pick?: { plan: Plan; note: string; by: string },
+  pick?: { plan: Plan; note?: string; by?: string },
 ): Decision {
   const ranking = rank(market, limits, amount);
   const best = ranking[0];

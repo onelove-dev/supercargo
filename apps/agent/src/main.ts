@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import {
+  type AssetInfo,
   borrowApr,
   buildExit,
   buildJoin,
@@ -12,10 +13,12 @@ import {
   observe,
   otherAsset,
   perform,
+  type Signer,
   STYLES,
   type Style,
   supplyApr,
   type Terms,
+  TestUsdcSoldOut,
   toUnits,
   USDC,
   utilisation,
@@ -49,7 +52,7 @@ const { positionals, values } = parseArgs({
   options: {
     name: { type: "string" },
     style: { type: "string", default: "carry" },
-    asset: { type: "string", default: "usdc" },
+    asset: { type: "string" },
     bond: { type: "string", default: "20" },
     fee: { type: "string", default: "10" },
     once: { type: "boolean", default: false },
@@ -58,17 +61,19 @@ const { positionals, values } = parseArgs({
 });
 
 function chosenAsset() {
-  if (values.asset !== "usdc" && values.asset !== "xlm") {
-    throw new Error(`Unknown asset: ${values.asset}`);
+  const asset = values.asset ?? "usdc";
+  if (asset !== "usdc" && asset !== "xlm") {
+    throw new Error(`Unknown asset: ${asset}`);
   }
-  return values.asset === "usdc" ? USDC : XLM;
+  return asset === "usdc" ? USDC : XLM;
 }
 
-function terms(name: string, style = values.style): Terms {
+function terms(name: string, asset: AssetInfo): Terms {
+  const style = values.style;
   if (!style || !(style in STYLES)) throw new Error(`Unknown style: ${style}`);
   return {
     name,
-    asset: chosenAsset().address,
+    asset: asset.address,
     limits: limitsOf(STYLES[style as Style]),
     creatorFeeBps: Math.round(Number(values.fee) * 100),
     minDeposit: 1,
@@ -90,10 +95,8 @@ async function showMarket() {
   );
 }
 
-async function publish(name: string, bond: number, style?: string) {
-  const signer = await loadSigner();
-  if (chosenAsset() === USDC) await ensureTestUsdc(signer, bond);
-  const { result: id, hash } = await launch(terms(name, style), bond, signer);
+async function publish(name: string, bond: number, asset: AssetInfo, signer: Signer) {
+  const { result: id, hash } = await launch(terms(name, asset), bond, signer);
   log(`Published ${name}: ${id}`);
   log(explorerUrl("tx", hash));
   return id;
@@ -115,18 +118,33 @@ async function run() {
 }
 
 async function demo() {
+  let asset = chosenAsset();
   await showMarket();
-  const id = await publish(values.name ?? "Demo Carry", 20);
+  const signer = await loadSigner();
+  const member = await loadSigner("member");
+  const bond = 20;
+  const deposit = 10;
+  if (asset === USDC) {
+    try {
+      await ensureTestUsdc(signer, bond);
+      await ensureTestUsdc(member, deposit);
+    } catch (error) {
+      if (values.asset !== undefined || !(error instanceof TestUsdcSoldOut)) throw error;
+      log("Test USDC is sold out. Using XLM for the demo.");
+      asset = XLM;
+    }
+  }
+  const id = await publish(values.name ?? "Demo Carry", bond, asset, signer);
   const strategy = await getStrategy(id);
   strategy.plan.weightsBps.forEach((w, i) => {
     log(`  ${w / 100}% in ${venueName(strategy.venues[i] ?? "")}`);
   });
 
-  const member = await loadSigner("member");
-  const { symbol } = chosenAsset();
-  if (symbol === "USDC") await ensureTestUsdc(member, 10);
-  const joined = await perform(() => buildJoin(strategy, member.publicKey, toUnits(10), member));
-  log(`A second account joined with 10 ${symbol}`, explorerUrl("tx", joined.hash));
+  const { symbol } = asset;
+  const joined = await perform(() =>
+    buildJoin(strategy, member.publicKey, toUnits(deposit), member),
+  );
+  log(`A second account joined with ${deposit} ${symbol}`, explorerUrl("tx", joined.hash));
 
   const after = await getStrategy(id);
   log(`The strategy holds ${after.value.toFixed(4)} ${symbol} from ${after.members} members`);
@@ -142,7 +160,13 @@ async function demo() {
 
 const commands: Record<string, () => Promise<unknown>> = {
   observe: showMarket,
-  launch: () => publish(values.name ?? "Steady Carry", Number(values.bond)),
+  launch: async () => {
+    const signer = await loadSigner();
+    const asset = chosenAsset();
+    const bond = Number(values.bond);
+    if (asset === USDC) await ensureTestUsdc(signer, bond);
+    return publish(values.name ?? "Steady Carry", bond, asset, signer);
+  },
   run,
   demo,
 };

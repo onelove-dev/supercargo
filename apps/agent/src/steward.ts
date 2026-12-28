@@ -97,8 +97,11 @@ export async function review(
   const cooling = now < strategy.lastRebalance + strategy.cooldown;
   const action = better.length === 0 ? "hold" : cooling ? "wait" : "rebalance";
   // Asking the model costs money, so do it only when its answer will be used.
-  const pick = action === "rebalance" ? await advise(market, limits, better, plan) : null;
-  const decision = decide(market, limits, value, pick ?? undefined);
+  const pick =
+    action === "rebalance"
+      ? ((await advise(market, limits, better, plan)) ?? better[0])
+      : undefined;
+  const decision = decide(market, limits, value, pick);
   return { strategy, decision, now: current, next: decision.evidence.apr, action };
 }
 

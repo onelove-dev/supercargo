@@ -3,7 +3,7 @@
 Build a winning strategy without writing code. Publish it, let others join, and earn a share of the profit they make.
 
 - **Creators** say what they want in a chat. An AI reads the live markets and drafts a strategy from four blocks: lending, exchange liquidity, arbitrage and borrowing. They change what they like, put in the first deposit and publish.
-- **Everyone else** joins with USDC or XLM. An agent runs the strategy, and explains every move in writing.
+- **Everyone else** joins with USDC or XLM. An agent runs the strategy, and gives its reason in writing each time it changes the plan.
 - **The contract** keeps the agent inside the creator's rules. It compares prices from several places before it puts money on an exchange, and no function lets the agent withdraw. That does not make every creator safe: see [what is not finished](#what-is-not-finished).
 - **Other agents** do all of this over MCP.
 
@@ -78,9 +78,9 @@ A pool's price can be pushed for one transaction, and one oracle can be wrong. S
 
 - [Reflector](https://reflector.network), a price feed from outside Stellar, not older than 30 minutes
 - the exchange it is about to use
-- at least one other exchange
+- at least one other exchange pool. It can belong to the same exchange: today the two that agree are both Aquarius pools, with different fees
 
-If they do not, the transaction fails. On testnet this matters today: Soroswap's XLM price is about 30% off, so no liquidity goes there.
+If they do not, the transaction fails. On testnet this matters today: Soroswap's XLM price is far off (41% on 28 December 2026), so no liquidity goes there.
 
 Arbitrage lives off such a difference, so it has a different test. The contract buys on one exchange and sells on the other in one transaction, and reverts unless it ends with at least the profit the agent asked for. The hosted agent uses at most 5% of a strategy, at most once in six hours. Gaps on testnet last because nobody trades there, and returns made from them would mean nothing.
 
@@ -99,7 +99,7 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 - A rebalance that loses more than a rounding error in value is refused. If it trades, it may also lose up to the allowed price difference on the part it trades. This limit is for each move. There is no limit on the total.
 - An arbitrage that does not end with a profit is refused.
 - Liquidity is valued at the reference price, so nobody can join or leave at a better price by pushing a pool.
-- The creator's first deposit stays in while the strategy is open and other members hold shares.
+- The creator's first deposit stays in while the strategy is open and other members hold shares. A creator who is the only member can take it out, and the strategy stays open.
 - Fees come out of profit only: up to 30% to the creator and 2% to Supercargo.
 - Anyone can call `deleverage` if debt drifts over its limit, and `checkpoint` to add to the share price history.
 
@@ -134,7 +134,7 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 ## What is not finished
 
 - **The rates are not realistic.** Blend, Aquarius, Soroswap and Reflector are the real contracts, but testnet has little activity. Pools pay far more than on mainnet, and prices drift apart. The oracle that Blend's testnet pools use is a mock with a wrong XLM price. Blend sizes loans by it, so the contract uses it for loans too, and when a member leaves a loan that lost money. It is never used to trade. Dollar totals and the MCP spending limit use Reflector, and fall back to the mock only if Reflector has no price.
-- **A dishonest creator can drain a strategy that trades.** The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. In our tests with mock exchanges, members of a large strategy with the widest limits the website allows kept 25% after 96 moves (16 hours). Strategies that only lend are not exposed to this. A limit on the total loss per day and a delay on changing the operator would fix it, and are not built. Until then, join a trading strategy only if you trust its creator.
+- **A dishonest creator can drain a strategy that trades.** The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. In our tests with mock exchanges, members of a large strategy with the widest limits the website allows kept 25% after 96 moves (16 hours). The contract itself allows wider limits than the website (8% from the reference price, all of the money in liquidity, a move every five minutes), so a strategy published without the website can lose faster. An outsider who pushes a pool just before an honest agent moves can also gain, because a rebalance has no minimum result beyond the allowed loss. Strategies that only lend are not exposed to this. A limit on the total loss per day and a delay on changing the operator would fix it, and are not built. Until then, join a trading strategy only if you trust its creator.
 - **Two cases can stop a member leaving in full.** If a loan has lost money and the price from Blend's oracle is missing or over an hour old, nobody can leave that strategy until it updates. If others hold less than about 0.1 of a token between them, the last large holder has to leave a similar amount behind.
 - **Income from trading fees is an estimate.** It comes from Aquarius's own statistics, because contracts do not record how much was traded. The agent writes down what it assumed, but the contract cannot check it. For Soroswap we have no figure, so we count zero.
 - **Liquidity can lose against holding.** Half of it becomes the other asset. The expected return does not include that, and the risk reasons say so.
@@ -142,6 +142,7 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 - **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. On the free plan, which allows 50 calls per run, it looks at six strategies per run, in turn, and makes at most one move. With more than six, each one waits longer for its turn. If it stops, members can still withdraw when the pools have funds available.
 - **The AI has made two live decisions so far**, one of them on the [previous version](https://stellar.expert/explorer/testnet/tx/45ae30c9522fad0155c5eee770333715f36484e0492afce7a54219904357ffc8) of the contracts. We had given both strategies a weak opening plan, so there was something to improve. Both times it chose the plan that the optimiser also ranks first. Every other decision came from the optimiser.
 - **The track record is short and can be raised.** The contract measures share prices and keeps the last 120 points (60 hours at one per half hour). Anyone can raise the price by sending tokens to the strategy.
+- **Who picked a plan is the operator's own word.** The name of the AI model is stored with each decision, but nothing on chain proves that the model made it. Arbitrage trades store their amounts and profit, and no reason.
 - **The contract records, it does not judge.** It stores what the pools looked like, so a poor choice within the rules can be seen by anyone afterwards, but it is not refused.
 - **Test USDC is limited.** New accounts swap test XLM for it on Stellar's test exchange. We keep some on sale (`pnpm --filter @supercargo/sdk stock`).
 - **Pools with a minimum collateral are not handled.** Both testnet pools have none, but the mainnet ones do. There, a withdrawal from a strategy with a loan could be refused.

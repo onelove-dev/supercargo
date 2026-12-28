@@ -43,7 +43,7 @@ export function keypairSigner(keypair: Keypair): Signer {
 /** Allow half a percent of movement between quoting and landing. */
 const withSlippage = (units: bigint) => (units * 995n) / 1000n;
 
-/** What trading may cost on the way in or out, as a fraction of the amount. */
+/** What trading may cost on the way in, as a fraction of the amount. */
 function tradingCost(s: Pick<Strategy, "plan" | "limits">): number {
   const traded = s.plan.liquidityBps.reduce((sum, w) => sum + w, 0) / 10_000;
   return (traded * (s.limits.trading?.maxGapBps ?? 0)) / 10_000;
@@ -102,21 +102,21 @@ export async function buildJoin(s: Strategy, from: string, amount: bigint, signe
   });
 }
 
-export async function buildExit(s: Strategy, from: string, shares: bigint, signer?: Signer) {
-  // Part of the value can be paid in the quote asset, and fees come off profit,
-  // so the floor is on the principal: what the shares are worth in base alone.
-  const base = s.idle + [...s.supplied, ...s.liquidity].reduce((sum, x) => sum + x, 0);
-  const perShare = s.totalShares > 0 ? Math.min(base, s.value) / s.totalShares : 0;
-  const fees = 1 - (s.creatorFeeBps + s.protocolFeeBps) / 10_000;
-  const least = perShare * fees * (1 - tradingCost(s));
+/** Use the quoted payout, with the same slippage allowance for any quote already shown. */
+export async function buildExit(
+  s: Pick<Strategy, "id">,
+  from: string,
+  shares: bigint,
+  signer?: Signer,
+  shownBase = 0n,
+) {
   const strategy = strategyContract(s.id, { publicKey: from, ...signer });
   const leave = (minBase: bigint) => strategy.exit({ from, shares, min_base: minBase });
-  const tx = await leave(withSlippage(BigInt(Math.floor(Number(shares) * least))));
-  if (!tx.result.isErr() || s.liquidity.every((x) => x === 0)) return tx;
-  // An exchange that has stopped or drifted must not lock anyone in. Take what
-  // it pays now, in one or both assets, and no less.
   const quote = await leave(0n);
-  return quote.result.isErr() ? tx : leave(withSlippage(quote.result.unwrap().base));
+  const result = quote.result;
+  if (result.isErr()) return quote;
+  const { base } = result.unwrap();
+  return leave(withSlippage(base > shownBase ? base : shownBase));
 }
 
 export async function buildRebalance(s: Strategy, decision: Decision, signer?: Signer) {
@@ -198,10 +198,23 @@ export async function perform<T>(
 export async function submitSigned(
   xdr: string,
 ): Promise<{ hash: string; status: rpc.Api.GetTransactionStatus }> {
-  const sent = await server.sendTransaction(TransactionBuilder.fromXDR(xdr, NETWORK.passphrase));
-  if (sent.status === "ERROR") throw new Error("The network rejected the transaction");
-  const final = await server.pollTransaction(sent.hash, { attempts: 30 });
-  return { hash: sent.hash, status: final.status };
+  const { hash, status } = await submitAndPoll(xdr);
+  if (status === "ERROR") throw new Error("The network rejected the transaction");
+  return { hash, status };
+}
+
+async function submitAndPoll(signedXdr: string) {
+  const sent = await server.sendTransaction(
+    TransactionBuilder.fromXDR(signedXdr, NETWORK.passphrase),
+  );
+  const { hash } = sent;
+  if (sent.status === "ERROR") return { hash, status: sent.status, resultXdr: sent.errorResult };
+  const final = await server.pollTransaction(hash, { attempts: 30 });
+  return {
+    hash,
+    status: final.status,
+    resultXdr: "resultXdr" in final ? final.resultXdr : undefined,
+  };
 }
 
 export async function getBalance(token: string, who: string): Promise<bigint> {
@@ -257,22 +270,53 @@ async function confirm(signer: Signer, tx: Transaction, what: string): Promise<v
   if (error || !signedTxXdr) {
     throw new Error(error?.message || `Your wallet did not sign the ${what}.`);
   }
-  let status: rpc.Api.GetTransactionStatus;
-  try {
-    ({ status } = await submitSigned(signedTxXdr));
-  } catch (cause) {
+  const { status, resultXdr } = await submitAndPoll(signedTxXdr).catch((cause) => {
     throw new Error(`The ${what} failed. Check your XLM balance and try again.`, { cause });
-  }
+  });
+  const swapError = failedUsdcSwap(resultXdr);
+  if (swapError) throw swapError;
+  if (status === "ERROR")
+    throw new Error(`The ${what} failed. Check your XLM balance and try again.`);
   if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
     throw new Error(`The network did not confirm the ${what}. Try again.`);
   }
 }
 
-/** How much free test XLM to swap for test dollars at a time. */
-const TEST_SWAP_XLM = "500";
+export class TestUsdcSoldOut extends Error {
+  constructor() {
+    super("Test USDC is sold out. XLM works too.");
+    this.name = "TestUsdcSoldOut";
+  }
+}
 
-/** Swap test XLM for test USDC on Stellar's own exchange, in one signature. */
-export async function getTestUsdc(signer: Signer): Promise<void> {
+class TestUsdcUnderfunded extends Error {
+  constructor() {
+    super("This account does not have enough XLM for the test USDC swap.");
+  }
+}
+
+function failedUsdcSwap(tx?: xdr.TransactionResult): Error | undefined {
+  if (tx?.result.type !== "txFailed") return;
+  for (const op of tx.result.value) {
+    if (op.type !== "opInner" || op.value.type !== "pathPaymentStrictReceive") continue;
+    switch (op.value.value.type) {
+      case "pathPaymentStrictReceiveTooFewOffers":
+      case "pathPaymentStrictReceiveOverSendmax":
+        return new TestUsdcSoldOut();
+      case "pathPaymentStrictReceiveUnderfunded":
+        return new TestUsdcUnderfunded();
+    }
+  }
+}
+
+const MAX_XLM_PER_USDC = 15n;
+
+function classicAmount(units: bigint): string {
+  const digits = units.toString().padStart(8, "0");
+  return `${digits.slice(0, -7)}.${digits.slice(-7)}`;
+}
+
+async function buyTestUsdc(signer: Signer, wanted: bigint): Promise<void> {
   const usdc = new Asset(USDC.symbol, USDC.issuer);
   const tx = new TransactionBuilder(await server.getAccount(signer.publicKey), {
     fee: "10000",
@@ -280,12 +324,12 @@ export async function getTestUsdc(signer: Signer): Promise<void> {
   })
     .addOperation(Operation.changeTrust({ asset: usdc }))
     .addOperation(
-      Operation.pathPaymentStrictSend({
+      Operation.pathPaymentStrictReceive({
         sendAsset: Asset.native(),
-        sendAmount: TEST_SWAP_XLM,
+        sendMax: classicAmount(wanted * MAX_XLM_PER_USDC),
         destination: signer.publicKey,
         destAsset: usdc,
-        destMin: "5",
+        destAmount: classicAmount(wanted),
       }),
     )
     .setTimeout(300)
@@ -293,11 +337,23 @@ export async function getTestUsdc(signer: Signer): Promise<void> {
   await confirm(signer, tx, "swap for test USDC");
 }
 
+/** Try a smaller swap if 50 USDC is unavailable or costs more XLM than the account holds. */
+export async function getTestUsdc(signer: Signer): Promise<void> {
+  try {
+    await buyTestUsdc(signer, toUnits(50));
+  } catch (error) {
+    if (!(error instanceof TestUsdcSoldOut || error instanceof TestUsdcUnderfunded)) throw error;
+    await buyTestUsdc(signer, toUnits(20));
+  }
+}
+
 /** Swap until the account holds at least this much test USDC. */
 export async function ensureTestUsdc(signer: Signer, amount: number): Promise<void> {
-  for (let swaps = 0; swaps < 5; swaps++) {
-    if ((await getBalance(USDC.address, signer.publicKey)) >= toUnits(amount)) return;
-    await getTestUsdc(signer);
+  const wanted = toUnits(amount);
+  let balance = await getBalance(USDC.address, signer.publicKey);
+  for (let swaps = 0; balance < wanted && swaps < 5; swaps++) {
+    await buyTestUsdc(signer, wanted - balance);
+    balance = await getBalance(USDC.address, signer.publicKey);
   }
-  throw new Error(`Could not get ${amount} test USDC.`);
+  if (balance < wanted) throw new Error(`Could not get ${amount} test USDC.`);
 }

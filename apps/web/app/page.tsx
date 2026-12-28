@@ -98,7 +98,7 @@ function Orders() {
   const can = [
     "Lend, trade and borrow within the rules you set",
     "Use the pools and exchanges on the list",
-    "Explain itself in writing, every time",
+    "Give its reason in writing when it changes the plan",
   ];
   const cannot = [
     "Withdraw your money to an account",
@@ -310,7 +310,7 @@ const QUESTIONS = [
   ],
   [
     "Who decides whether my strategy is any good?",
-    "Its record does. Every move and its reason are public, and so is what one share is worth over time. A good record does not promise a good future.",
+    "Its record does. Every move is public, with the reason for each change of plan, and so is what one share is worth over time. A good record does not promise a good future.",
   ],
   [
     "Who holds my money?",
@@ -375,8 +375,8 @@ export default async function Home() {
               <>
                 <p>
                   One wrong price can empty a strategy. So before the contract puts money on an
-                  exchange, that exchange has to agree with an outside price feed, and so does at
-                  least one other exchange. If they disagree, nothing moves.
+                  exchange, that pool has to agree with an outside price feed, and so does at least
+                  one other pool. If they disagree, nothing moves.
                 </p>
                 <p>
                   Price gaps work the other way round: the difference is the point. There the
@@ -392,13 +392,13 @@ export default async function Home() {
         {open.length > 0 && <Picks strategies={open} />}
         {decision && featured && (
           <Split
-            title="Every move comes with its reason"
+            title="Every change of plan comes with its reason"
             text={
               <>
                 <p>
-                  The AI writes down why, and what it expects to earn. In the same transaction the
-                  contract reads every pool for itself and stores what it saw, so the AI cannot make
-                  up the numbers.
+                  The agent writes down why, and what it expects to earn. In the same transaction
+                  the contract reads every pool for itself and stores what it saw, so anyone can
+                  test the claim.
                 </p>
                 <p>
                   Press the button to run the decision again in your own browser and see if you get
@@ -427,8 +427,8 @@ export default async function Home() {
                 turn out not to matter.
               </p>
               <p>
-                The AI reads every market straight from the ledger, works out what each possible mix
-                would earn, and moves only when the gain is worth it.
+                The agent reads every market straight from the ledger, works out what each possible
+                mix would earn, and moves only when the gain is worth it.
               </p>
             </>
           }

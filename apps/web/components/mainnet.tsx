@@ -15,7 +15,7 @@ export function Mainnet({ market }: { market: Market }) {
     .map((v, i) => ({ name: v.name, share: (weights[i] ?? 0) / 100 }))
     .filter((v) => v.share > 0);
   const idle = 100 - used.reduce((sum, v) => sum + v.share, 0);
-  const frozen = market.venues.filter((v) => !isOpen(v)).length;
+  const restricted = market.venues.filter((v) => !isOpen(v)).length;
   return (
     <div className="panel p-5 sm:p-7">
       <h3 className="text-[19px]">What real pools pay for USDC today</h3>
@@ -32,7 +32,7 @@ export function Mainnet({ market }: { market: Market }) {
             {isOpen(v) ? (
               <b className="text-[22px] tabular-nums">{percent(supplyApr(v.base))}</b>
             ) : (
-              <span className="text-soft">Frozen by the pool</span>
+              <span className="text-soft">Not used: the pool is restricted</span>
             )}
           </li>
         ))}
@@ -47,8 +47,9 @@ export function Mainnet({ market }: { market: Market }) {
       )}
       <p className="mt-4 text-[14px] text-soft">
         Read from Stellar’s main network.
-        {frozen > 0 && " The agent does not use frozen pools."} Supercargo itself runs on the test
-        network for now.
+        {restricted > 0 &&
+          " The agent does not use pools that are restricted, for example to stop new loans."}{" "}
+        Supercargo itself runs on the test network for now.
       </p>
     </div>
   );
