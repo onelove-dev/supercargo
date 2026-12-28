@@ -3,7 +3,6 @@ import {
   borrowApr,
   buildExit,
   buildJoin,
-  checkpoint,
   explorerUrl,
   fromUnits,
   getHolding,
@@ -17,7 +16,7 @@ import {
   venueName,
 } from "@supercargo/sdk";
 import { loadSigner } from "./keys.ts";
-import { launch, mine, rebalance, review } from "./steward.ts";
+import { launch, tend } from "./steward.ts";
 
 const HELP = `Usage: pnpm agent <command>
 
@@ -32,9 +31,6 @@ const HELP = `Usage: pnpm agent <command>
       --minutes <n>       Pause between rounds (default: 10)
   demo                    Publish, join and leave a strategy with test accounts
 `;
-
-/** Seconds between points in the track record. The contract keeps one per half hour. */
-const CHECKPOINT_EVERY = 1_800;
 
 const percent = (n: number | null) => (n === null ? "n/a" : `${(n * 100).toFixed(2)}%`);
 const log = (...parts: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...parts);
@@ -84,27 +80,12 @@ async function publish(name: string, bond: number, style?: string) {
   return id;
 }
 
-async function tend() {
-  const signer = await loadSigner();
-  for (const strategy of await mine(signer)) {
-    const r = await review(strategy);
-    log(`${strategy.name}: earning ${percent(r.now)}, best plan ${percent(r.next)}, ${r.action}`);
-    if (r.action !== "rebalance") {
-      const recorded = strategy.history.at(-1)?.time ?? 0;
-      if (Date.now() / 1000 - recorded >= CHECKPOINT_EVERY) await checkpoint(strategy.id, signer);
-      continue;
-    }
-    const { hash } = await rebalance(r, signer);
-    log(r.decision.note);
-    log(explorerUrl("tx", hash));
-  }
-}
-
 async function run() {
   const pause = Number(values.minutes) * 60_000;
+  const signer = await loadSigner();
   for (;;) {
     try {
-      await tend();
+      await tend(signer, log);
     } catch (error) {
       if (values.once) throw error;
       log("Will try again:", (error as Error).message);
