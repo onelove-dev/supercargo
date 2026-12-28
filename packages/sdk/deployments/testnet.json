@@ -1,1 +1,6 @@
-{ "registry": "" }
+{
+  "network": "testnet",
+  "registry": "CCS6T62YXOTJ7W6H6GAGBVC7ZDSIDC7V7CJ7H6XMGRLFLH7RGNFCT4QE",
+  "strategyCode": "59061d8b469691beb9e9a200fc02b52aa7054d012caf545c23c27f76ef3d1b6d",
+  "transaction": "ebdbb329d6f0026563dffe6298a9cc2aa52bb21c31613c75aab0500b5b52f2a4"
+}
