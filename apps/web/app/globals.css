@@ -1,1 +1,77 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-archivo), "Helvetica Neue", Arial, sans-serif;
+  --color-ink: #0c1124;
+  --color-soft: #565d73;
+  --color-line: #dfe1e8;
+  --color-wash: #f6f5f1;
+  --color-sea: #0b1c5c;
+  --color-signal: #1c4fd8;
+  --color-sun: #ffcf1a;
+  --color-alarm: #c81e18;
+  --color-gain: #0a7a46;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    scroll-behavior: smooth;
+    scroll-padding-top: 80px;
+  }
+  body {
+    @apply bg-white font-sans text-[16px] leading-[1.55] text-ink antialiased;
+    overflow-x: clip;
+  }
+  h1,
+  h2,
+  h3 {
+    font-stretch: 112%;
+    text-wrap: balance;
+    @apply font-bold leading-[1.06] tracking-[-0.025em];
+  }
+  p {
+    text-wrap: pretty;
+  }
+  a,
+  button,
+  input,
+  select,
+  summary {
+    @apply outline-offset-2 focus-visible:outline-2 focus-visible:outline-signal;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+}
+
+@utility shell {
+  @apply mx-auto w-full max-w-[1200px] px-5 sm:px-8;
+}
+
+@utility button {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-signal px-5 font-semibold text-white transition-colors hover:bg-[#153fb0] disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+@utility button-sun {
+  @apply inline-flex min-h-12 items-center justify-center rounded-lg bg-sun px-6 font-semibold text-ink transition-colors hover:bg-[#ffdb52];
+}
+
+@utility button-quiet {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-line bg-white px-5 font-semibold text-ink transition-colors hover:border-ink disabled:opacity-50;
+}
+
+@utility field {
+  @apply min-h-12 w-full rounded-lg border border-line bg-white px-4 text-[16px] text-ink placeholder:text-soft/70;
+}
+
+@utility panel {
+  @apply rounded-xl border border-line bg-white;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
