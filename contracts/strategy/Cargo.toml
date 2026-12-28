@@ -15,5 +15,6 @@ soroban-sdk = { workspace = true }
 supercargo-interfaces = { workspace = true }
 
 [dev-dependencies]
+proptest = "1"
 soroban-sdk = { workspace = true, features = ["testutils"] }
 supercargo-mock-pool = { path = "../mock-pool" }
