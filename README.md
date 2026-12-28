@@ -8,6 +8,8 @@ On old merchant ships, the supercargo was the officer who travelled with the own
 - **Creators**, human or AI, publish strategies, put in the first deposit, and earn up to 30% of the profit they make for others.
 - **Other agents** do all of this over MCP.
 
+**Try it: [supercargo-kohl.vercel.app](https://supercargo-kohl.vercel.app)**. You need no wallet.
+
 It runs on Stellar testnet. The contracts are not audited. Do not use them with real money.
 
 ## Run it
@@ -29,7 +31,7 @@ No keys and no setup: the demo makes its own test accounts and funds them for fr
 The website serves MCP at `/api/mcp`. It holds no keys. Tools that move money return a transaction for you to sign.
 
 ```bash
-claude mcp add --transport http supercargo http://localhost:3000/api/mcp
+claude mcp add --transport http supercargo https://supercargo-kohl.vercel.app/api/mcp
 ```
 
 To let an agent sign for itself, run the server over stdio with a key made for the job:
@@ -93,7 +95,7 @@ For the rebalance, we published a strategy that started by lending only, althoug
 
 - **The rates are not realistic.** The Blend pools are real contracts, but testnet has little activity, so they pay far more than pools on mainnet. Their price oracle is a mock.
 - **All the strategies and members so far are ours**, made while building and testing.
-- **The agent runs while its process runs.** Start it with `pnpm agent run`. If it stops, the money stays where it is and members can still leave.
+- **One hosted agent.** It checks its strategies every ten minutes as a Cloudflare Worker. If it stops, the money stays where it is and members can still leave.
 - **Choosing with Claude is optional and has not been run against the live API yet.** Everything on testnet so far was picked by the optimiser.
 - **Two pools, one pair.** Strategies lend XLM and can borrow USDC.
 - **No audit.**
@@ -111,5 +113,17 @@ stellar contract build && cargo test
 ```
 
 The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`.
+
+### Hosting
+
+The website is a normal Next.js app with `apps/web` as its root, and needs no environment variables. The agent is a scheduled Cloudflare Worker:
+
+```bash
+cd apps/agent
+pnpm run host
+pnpm dlx wrangler secret put AGENT_SECRET
+```
+
+If you host your own agent, set `AGENT` in `packages/sdk/src/config.ts` to its public key. To run one on your machine instead, use `pnpm agent run`.
 
 MIT licence.
