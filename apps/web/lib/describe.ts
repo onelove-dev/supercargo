@@ -14,7 +14,7 @@ export function describe(s: Pick<Strategy, "asset" | "limits">): string {
     : `Lends ${base} only`;
 }
 
-/** "anthropic/claude-sonnet-5.6" becomes "Claude Sonnet 5.6". */
+/** "anthropic/claude-opus-5.6" becomes "Claude Opus 5.6". */
 export function decider(by: string | undefined): string {
   if (!by) return "the operator";
   if (by === "optimiser") return "the optimiser";

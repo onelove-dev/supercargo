@@ -60,7 +60,7 @@ flowchart LR
 4. **Explain.** The agent stores its reason and the return it expects.
 5. **Record.** In the same transaction the contract reads every pool for itself and stores the figures. Anyone can score all the plans again on them, so an agent cannot make up its data. The website does it in your browser.
 
-With an [OpenRouter](https://openrouter.ai) key in `OPENROUTER_API_KEY`, a language model chooses from the best plans and writes the reason. It is asked only when a move would be worth making. It picks from a list that code has already checked, so it cannot invent a plan. If it gives no usable answer, the optimiser's first choice stands. The default is Claude Sonnet 5.6, and `OPENROUTER_MODEL` changes it.
+With an [OpenRouter](https://openrouter.ai) key in `OPENROUTER_API_KEY`, a language model chooses from the best plans and writes the reason. It is asked only when a move would be worth making. It picks from a list that code has already checked, so it cannot invent a plan. If it gives no usable answer, the optimiser's first choice stands. The default is Claude Opus 5.6 at low effort, and `OPENROUTER_MODEL` changes it.
 
 ### Real rates
 

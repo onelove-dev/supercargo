@@ -95,7 +95,7 @@ test("the model's choice and its reason are used", async () => {
   const options = [plan(4_000, 0.3), plan(0, 0.29)];
   const pick = await advise(market(), { ...LEND, maxLtvBps: 4_000 }, options, null);
   assert.equal(pick?.plan, options[1]?.plan);
-  assert.equal(pick?.by, "anthropic/claude-sonnet-5.6");
+  assert.equal(pick?.by, "anthropic/claude-opus-5.6");
 });
 
 test("a bad answer or an error leaves the optimiser in charge", async () => {
@@ -118,6 +118,6 @@ test("the model is asked only when moving is worth it and allowed", async () => 
   assert.equal(calls.length, 0);
   const move = await review(strategy([3_000, 7_000]), market(), now);
   assert.equal(move.action, "rebalance");
-  assert.equal(move.decision.evidence.by, "anthropic/claude-sonnet-5.6");
+  assert.equal(move.decision.evidence.by, "anthropic/claude-opus-5.6");
   assert.equal(calls.length, 1);
 });

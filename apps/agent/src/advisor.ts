@@ -12,7 +12,7 @@ import {
 import { z } from "zod";
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "anthropic/claude-sonnet-5.6";
+const DEFAULT_MODEL = "anthropic/claude-opus-5.6";
 const PATIENCE_MS = 45_000;
 
 export interface Pick {
@@ -93,7 +93,9 @@ export async function advise(
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify({
         model,
-        max_tokens: 4_000,
+        max_tokens: 8_000,
+        // Code has done the maths already, so a little thought is enough.
+        reasoning: { effort: "low" },
         provider: { require_parameters: true },
         response_format: {
           type: "json_schema",
