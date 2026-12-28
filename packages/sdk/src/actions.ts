@@ -9,7 +9,7 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 import { toUnits } from "./amount.ts";
-import { type AssetInfo, NETWORK, USDC, VENUES, XLM } from "./config.ts";
+import { type AssetInfo, NETWORK, otherAsset, USDC, VENUES } from "./config.ts";
 import { registryContract, type Signer, strategyContract, toRawPlan } from "./contracts.ts";
 import { type Decision, encodeEvidence } from "./decision.ts";
 import type { Limits } from "./optimise.ts";
@@ -18,6 +18,8 @@ import type { Strategy } from "./strategies.ts";
 
 export interface Terms {
   name: string;
+  /** What people deposit: the address of XLM or USDC. */
+  asset: string;
   limits: Limits;
   creatorFeeBps: number;
   minDeposit: number;
@@ -58,8 +60,8 @@ export async function buildPublish(
     operator,
     mandate: {
       name: terms.name,
-      asset: XLM.address,
-      quote: limits.maxLtvBps > 0 ? USDC.address : undefined,
+      asset: terms.asset,
+      quote: limits.maxLtvBps > 0 ? otherAsset(terms.asset).address : undefined,
       venues: VENUES.map((v) => v.address),
       max_weight_bps: limits.maxWeightBps,
       max_ltv_bps: limits.maxLtvBps,
@@ -173,6 +175,33 @@ export async function getBalance(token: string, who: string): Promise<bigint> {
 /** Create a testnet account with free test XLM. */
 export async function fundTestAccount(who: string): Promise<void> {
   await server.requestAirdrop(who);
+}
+
+/** How much free test XLM to swap for test dollars. */
+const TEST_SWAP_XLM = "1000";
+
+/**
+ * Get test USDC in one signature: open a trustline, then swap test XLM on
+ * Stellar's own exchange.
+ */
+export async function buildTestUsdc(who: string) {
+  const usdc = new Asset(USDC.symbol, USDC.issuer);
+  return new TransactionBuilder(await server.getAccount(who), {
+    fee: "10000",
+    networkPassphrase: NETWORK.passphrase,
+  })
+    .addOperation(Operation.changeTrust({ asset: usdc }))
+    .addOperation(
+      Operation.pathPaymentStrictSend({
+        sendAsset: Asset.native(),
+        sendAmount: TEST_SWAP_XLM,
+        destination: who,
+        destAsset: usdc,
+        destMin: "10",
+      }),
+    )
+    .setTimeout(300)
+    .build();
 }
 
 /** Let an account hold a classic asset such as USDC. */

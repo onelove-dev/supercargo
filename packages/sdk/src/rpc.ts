@@ -23,11 +23,27 @@ export function assetKey(value: string): xdr.ScVal {
   return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Stellar"), address(value)]);
 }
 
+export type View = <T>(contract: string, fn: string, ...args: xdr.ScVal[]) => Promise<T>;
+
 /** Call a read-only contract function and return a plain value. */
-export async function view<T>(contract: string, fn: string, ...args: xdr.ScVal[]): Promise<T> {
+export const view: View = (contract, fn, ...args) =>
+  simulate(server, NETWORK.passphrase, contract, fn, args);
+
+/** The same, for another network. */
+export function reader(other: rpc.Server, passphrase: string): View {
+  return (contract, fn, ...args) => simulate(other, passphrase, contract, fn, args);
+}
+
+async function simulate<T>(
+  server: rpc.Server,
+  networkPassphrase: string,
+  contract: string,
+  fn: string,
+  args: xdr.ScVal[],
+): Promise<T> {
   const tx = new TransactionBuilder(new Account(READER, "0"), {
     fee: "100",
-    networkPassphrase: NETWORK.passphrase,
+    networkPassphrase,
   })
     .addOperation(new Contract(contract).call(fn, ...args))
     .setTimeout(60)
@@ -36,8 +52,4 @@ export async function view<T>(contract: string, fn: string, ...args: xdr.ScVal[]
   if (rpc.Api.isSimulationError(result)) throw new Error(`${fn} failed: ${result.error}`);
   if (!result.result) throw new Error(`${fn} returned nothing`);
   return scValToNative(result.result.retval) as T;
-}
-
-export async function latestLedger(): Promise<number> {
-  return (await server.getLatestLedger()).sequence;
 }

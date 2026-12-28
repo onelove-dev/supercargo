@@ -62,6 +62,11 @@ export function assetInfo(address: string): AssetInfo {
   return known ?? { symbol: short, name: address, address, decimals: 7 };
 }
 
+/** The other half of the pair. */
+export function otherAsset(address: string): AssetInfo {
+  return address === USDC.address ? XLM : USDC;
+}
+
 export function venueName(address: string): string {
   return (
     VENUES.find((v) => v.address === address)?.name ?? `${address.slice(0, 4)}…${address.slice(-4)}`

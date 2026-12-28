@@ -1,5 +1,16 @@
-import { type AssetInfo, ORACLE, USDC, VENUES, type VenueInfo, XLM } from "./config.ts";
-import { address, assetKey, latestLedger, view } from "./rpc.ts";
+import { rpc } from "@stellar/stellar-sdk";
+import {
+  type AssetInfo,
+  NETWORK,
+  ORACLE,
+  USDC,
+  VENUES,
+  type VenueInfo,
+  venueName,
+  XLM,
+} from "./config.ts";
+import type { RawFigures, RawReading } from "./contracts.ts";
+import { address, assetKey, reader } from "./rpc.ts";
 
 /** One asset in one lending pool, in plain units and fractions. */
 export interface Reserve {
@@ -85,14 +96,32 @@ function toReserve({ config, data }: RawReserve, take: number): Reserve {
   };
 }
 
+/** Where to look: a network, the pools on it, and a pair of assets. */
+export interface Source {
+  rpcUrl: string;
+  passphrase: string;
+  base: AssetInfo;
+  quote: AssetInfo;
+  venues: VenueInfo[];
+  oracle: string;
+}
+
+export const TESTNET: Source = {
+  rpcUrl: NETWORK.rpcUrl,
+  passphrase: NETWORK.passphrase,
+  base: XLM,
+  quote: USDC,
+  venues: VENUES,
+  oracle: ORACLE,
+};
+
 /** Read the current state of every venue for one pair of assets. */
-export async function observe(
-  base: AssetInfo = XLM,
-  quote: AssetInfo = USDC,
-  venues: VenueInfo[] = VENUES,
-): Promise<Market> {
+export async function observe(source: Source = TESTNET): Promise<Market> {
+  const { base, quote, venues, oracle } = source;
+  const server = new rpc.Server(source.rpcUrl);
+  const view = reader(server, source.passphrase);
   const price = async (asset: AssetInfo) => {
-    const data = await view<{ price: bigint } | null>(ORACLE, "lastprice", assetKey(asset.address));
+    const data = await view<{ price: bigint } | null>(oracle, "lastprice", assetKey(asset.address));
     if (!data) throw new Error(`The oracle has no price for ${asset.symbol}`);
     return Number(data.price) / SCALE_7;
   };
@@ -111,8 +140,8 @@ export async function observe(
       quote: toReserve(quoteRaw, take),
     };
   };
-  const [ledger, basePrice, quotePrice, states] = await Promise.all([
-    latestLedger(),
+  const [{ sequence: ledger }, basePrice, quotePrice, states] = await Promise.all([
+    server.getLatestLedger(),
     price(base),
     price(quote),
     Promise.all(venues.map(venue)),
@@ -124,6 +153,86 @@ export async function observe(
     basePrice,
     quotePrice,
     venues: states,
+  };
+}
+
+/** The same market for people who deposit the other asset. */
+export function flip(market: Market): Market {
+  return {
+    ...market,
+    base: market.quote,
+    quote: market.base,
+    basePrice: market.quotePrice,
+    quotePrice: market.basePrice,
+    venues: market.venues.map((v) => ({ ...v, base: v.quote, quote: v.base })),
+  };
+}
+
+/** The market as seen by a strategy: its asset first, its venues in its order. */
+export function marketFor(market: Market, s: { asset: string; venues?: string[] }): Market {
+  const facing = s.asset === market.quote ? flip(market) : market;
+  if (facing.base !== s.asset) throw new Error("Unknown asset");
+  if (!s.venues) return facing;
+  return {
+    ...facing,
+    venues: s.venues.map((address) => {
+      const venue = facing.venues.find((v) => v.address === address);
+      if (!venue) throw new Error(`Unknown venue ${address}`);
+      return venue;
+    }),
+  };
+}
+
+const NOTHING: Reserve = {
+  supplied: 0,
+  borrowed: 0,
+  target: 1,
+  maxUtil: 0,
+  curve: [0, 0, 0, 0],
+  modifier: 1,
+  take: 0,
+  collateralFactor: 0,
+  liabilityFactor: 0,
+};
+
+/** Turn what a contract read from the pools into the market it describes. */
+export function fromReading(
+  reading: RawReading,
+  s: { asset: string; quote: string | null; venues: string[] },
+  ledger: number,
+): Market {
+  const reserve = (raw: RawFigures | undefined, take: number): Reserve => {
+    if (!raw) return NOTHING;
+    const [base = 0, one = 0, two = 0, three = 0] = raw.curve.map((x) => x / SCALE_7);
+    return {
+      supplied: Number(raw.supplied) / SCALE_7,
+      borrowed: Number(raw.borrowed) / SCALE_7,
+      target: raw.target / SCALE_7,
+      maxUtil: raw.max_util / SCALE_7,
+      curve: [base, one, two, three],
+      modifier: Number(raw.ir_mod) / SCALE_7,
+      take,
+      collateralFactor: raw.c_factor / SCALE_7,
+      liabilityFactor: raw.l_factor / SCALE_7,
+    };
+  };
+  return {
+    ledger,
+    base: s.asset,
+    quote: s.quote ?? "",
+    basePrice: Number(reading.base_price) / SCALE_7,
+    quotePrice: Number(reading.quote_price) / SCALE_7,
+    venues: reading.venues.map(({ status, take, reserves }, i) => {
+      const address = s.venues[i] ?? "";
+      const [base, quote] = reserves.map((r) => reserve(r, take / SCALE_7));
+      return {
+        address,
+        name: venueName(address),
+        status,
+        base: base ?? NOTHING,
+        quote: quote ?? NOTHING,
+      };
+    }),
   };
 }
 

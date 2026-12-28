@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { fromUnits, toUnits } from "./amount.ts";
 import { decide, decodeEvidence, encodeEvidence, replay } from "./decision.ts";
 import { market, reserve } from "./fixtures.ts";
-import { borrowApr, supplyApr } from "./market.ts";
+import { borrowApr, flip, fromReading, marketFor, supplyApr } from "./market.ts";
 import { expectedApr, rank, withoutPosition } from "./optimise.ts";
+import { assessRisk } from "./risk.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 const LEND = { maxWeightBps: 7_000, maxLtvBps: 0 };
@@ -55,10 +56,40 @@ test("a large deposit is worth less than a small one, because it moves rates", (
   assert.ok(large < small);
 });
 
-test("a pool that allows no borrowing cannot fund a carry", () => {
-  const frozen = market();
-  for (const v of frozen.venues) v.status = 2;
-  assert.ok(rank(frozen, CARRY, 100).every((c) => c.plan.carry === null));
+test("a pool with a warning status gets no money, and the rest stays idle", () => {
+  const troubled = market();
+  if (troubled.venues[1]) troubled.venues[1].status = 3;
+  const plans = rank(troubled, CARRY, 100).map((c) => c.plan);
+  assert.deepEqual(plans, [{ weightsBps: [7_000, 0], carry: null }]);
+});
+
+test("with every pool in trouble, everything stays idle", () => {
+  const closed = market();
+  for (const v of closed.venues) v.status = 2;
+  const best = rank(closed, CARRY, 100);
+  assert.deepEqual(best, [{ plan: { weightsBps: [0, 0], carry: null }, apr: 0 }]);
+});
+
+test("a market can face either asset", () => {
+  const dollars = marketFor(market(), { asset: "USDC", venues: ["B", "A"] });
+  assert.deepEqual([dollars.base, dollars.quote], ["USDC", "XLM"]);
+  assert.deepEqual([dollars.basePrice, dollars.quotePrice], [1, 0.4]);
+  assert.equal(dollars.venues[0]?.address, "B");
+  assert.deepEqual(flip(flip(market())), market());
+  assert.throws(() => marketFor(market(), { asset: "EURC" }));
+});
+
+test("risk follows the rules, the debt and how easily money can leave", () => {
+  const plan = { weightsBps: [5_000, 5_000], carry: null };
+  assert.equal(assessRisk(market(), LEND, plan).level, "Lower");
+  assert.equal(assessRisk(market(), CARRY, plan).level, "Medium");
+  const tight = market();
+  if (tight.venues[0]) tight.venues[0].base.borrowed = 950_000;
+  assert.equal(assessRisk(tight, LEND, plan).level, "Medium");
+  assert.equal(assessRisk(tight, CARRY, plan).level, "Higher");
+  const borrowed = { ...plan, carry: { borrowFrom: 0, lendTo: 1, ltvBps: 4_000 } };
+  // 0.9 x 0.95 / 0.4 is 2.14, so the loan can grow by 114%.
+  assert.ok(assessRisk(market(), CARRY, borrowed).reasons.some((r) => r.includes("114%")));
 });
 
 test("a strategy does not count its own money as somebody else's", () => {
@@ -71,18 +102,47 @@ test("a strategy does not count its own money as somebody else's", () => {
   assert.equal(b?.quote.supplied, 999_989);
 });
 
-test("a decision survives the trip on chain and can be run again", () => {
+/** What the contract stores for the market in the fixtures. */
+function reading() {
+  const raw = (r: ReturnType<typeof reserve>) => ({
+    supplied: BigInt(r.supplied * 1e7),
+    borrowed: BigInt(r.borrowed * 1e7),
+    ir_mod: BigInt(r.modifier * 1e7),
+    target: r.target * 1e7,
+    max_util: r.maxUtil * 1e7,
+    curve: r.curve.map((x) => x * 1e7),
+    c_factor: r.collateralFactor * 1e7,
+    l_factor: r.liabilityFactor * 1e7,
+  });
+  return {
+    value: 250n * 10_000_000n,
+    base_price: 4_000_000n,
+    quote_price: 10_000_000n,
+    venues: market().venues.map((v) => ({
+      status: v.status,
+      take: v.base.take * 1e7,
+      reserves: [raw(v.base), raw(v.quote)],
+    })),
+  };
+}
+const PAIR = { asset: "XLM", quote: "USDC", venues: ["A", "B"] };
+
+test("a decision can be run again on what the contract saw", () => {
   const { plan, evidence, note } = decide(market(), CARRY, 250);
   const stored = decodeEvidence(encodeEvidence(evidence));
   assert.ok(stored && note.length <= 600);
-  const result = replay(plan, stored);
+  const seen = { market: fromReading(reading(), PAIR, 1), limits: CARRY, amount: 250 };
+  const result = replay(plan, seen, stored.apr);
   assert.equal(result.rank, 1);
   assert.equal(result.matches, true);
 });
 
-test("a replay exposes a claimed return that the market did not offer", () => {
+test("a claim that does not fit what the contract saw is exposed", () => {
   const { plan, evidence } = decide(market(), CARRY, 250);
-  assert.equal(replay(plan, { ...evidence, apr: evidence.apr + 0.01 }).matches, false);
+  const seen = { market: fromReading(reading(), PAIR, 1), limits: CARRY, amount: 250 };
+  assert.equal(replay(plan, seen, evidence.apr + 0.01).matches, false);
+  const broken = { weightsBps: [10_000, 0], carry: null };
+  assert.equal(replay(broken, seen, evidence.apr).rank, 0);
 });
 
 test("a model cannot pick a plan outside the limits", () => {

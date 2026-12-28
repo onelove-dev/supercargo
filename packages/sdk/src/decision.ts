@@ -1,18 +1,17 @@
-import { venueName } from "./config.ts";
+import { assetInfo } from "./config.ts";
 import { borrowApr, type Market, type Reserve, supplyApr } from "./market.ts";
 import { type Candidate, type Limits, type Plan, rank, samePlan } from "./optimise.ts";
 
 /**
- * What a decision was based on. Stored on chain next to the decision, so the
- * reasoning can be checked long after the market has moved.
+ * What the agent claims about a decision. It holds no market data: the contract
+ * reads that from the pools itself, so an agent cannot dress up a bad decision.
  */
 export interface Evidence {
-  v: 1;
+  v: 2;
   /** Who picked from the ranking: the optimiser, or a named model. */
   by: string;
   amount: number;
-  limits: Limits;
-  market: Market;
+  /** Expected yearly return, before fees. */
   apr: number;
 }
 
@@ -28,7 +27,8 @@ export const MAX_NOTE_BYTES = 600;
 const percent = (n: number) => `${(n * 100).toFixed(n < 0.1 ? 2 : 1)}%`;
 
 /** Say in plain words what a plan does and why it was picked. */
-export function explain(market: Market, { plan, apr }: Candidate, base = "XLM", quote = "USDC") {
+export function explain(market: Market, { plan, apr }: Candidate): string {
+  const [base, quote] = [market.base, market.quote].map((a) => assetInfo(a).symbol);
   const venues = market.venues;
   const lend = plan.weightsBps
     .map((w, i) => ({ share: w / 10_000, venue: venues[i] }))
@@ -37,7 +37,11 @@ export function explain(market: Market, { plan, apr }: Candidate, base = "XLM", 
       ({ share, venue }) =>
         `${Math.round(share * 100)}% in ${venue?.name} at ${percent(supplyApr(venue?.base as Reserve))}`,
     );
-  const parts = [`Lend ${base}: ${lend.join(", ")}.`];
+  const parts = [lend.length > 0 ? `Lend ${base}: ${lend.join(", ")}.` : `Keep all ${base} idle.`];
+  const idle = 1 - plan.weightsBps.reduce((sum, w) => sum + w, 0) / 10_000;
+  if (idle > 0 && lend.length > 0) {
+    parts.push(`Keep ${Math.round(idle * 100)}% idle, because too few pools are open.`);
+  }
   if (plan.carry) {
     const from = venues[plan.carry.borrowFrom];
     const to = venues[plan.carry.lendTo];
@@ -51,6 +55,7 @@ export function explain(market: Market, { plan, apr }: Candidate, base = "XLM", 
   return parts.join(" ");
 }
 
+/** `market` must face the strategy: its asset as the base. See `marketFor`. */
 export function decide(
   market: Market,
   limits: Limits,
@@ -62,15 +67,11 @@ export function decide(
   if (!best) throw new Error("No plan fits these limits in the current market");
   const chosen = pick ? ranking.find((c) => samePlan(c.plan, pick.plan)) : best;
   if (!chosen) throw new Error("The picked plan is not allowed by the limits");
-  const evidence: Evidence = {
-    v: 1,
-    by: pick?.by ?? "optimiser",
-    amount,
-    limits,
-    market: { ...market, venues: market.venues.map((v) => ({ ...v, name: venueName(v.address) })) },
-    apr: chosen.apr,
+  return {
+    plan: chosen.plan,
+    note: pick?.note ?? explain(market, chosen),
+    evidence: { v: 2, by: pick?.by ?? "optimiser", amount, apr: chosen.apr },
   };
-  return { plan: chosen.plan, note: pick?.note ?? explain(market, chosen), evidence };
 }
 
 export function encodeEvidence(evidence: Evidence): Uint8Array {
@@ -83,11 +84,10 @@ export function decodeEvidence(bytes: Uint8Array): Evidence | null {
   try {
     const value = JSON.parse(new TextDecoder().decode(bytes));
     const ok =
-      value?.v === 1 &&
-      Array.isArray(value.market?.venues) &&
+      value?.v === 2 &&
+      typeof value.by === "string" &&
       typeof value.amount === "number" &&
-      typeof value.apr === "number" &&
-      typeof value.limits?.maxWeightBps === "number";
+      typeof value.apr === "number";
     return ok ? (value as Evidence) : null;
   } catch {
     return null;
@@ -100,13 +100,25 @@ export interface Replay {
   candidates: number;
   apr: number;
   bestApr: number;
-  /** The recorded return matches what the recorded market gives. */
+  /** What the agent said the plan would earn. */
+  claimed: number;
+  /** The claim fits the market that the contract saw. */
   matches: boolean;
 }
 
-/** Run a recorded decision again from its own evidence. */
-export function replay(plan: Plan, evidence: Evidence): Replay {
-  const ranking = rank(evidence.market, evidence.limits, evidence.amount);
+/**
+ * The agent decides a few seconds before the contract looks, and interest moves
+ * in between. A claim may be off by this much: 2% of itself, or 0.1 points.
+ */
+const tolerance = (claimed: number) => Math.max(0.001, Math.abs(claimed) * 0.02);
+
+/** Run a decision again on the market the contract recorded with it. */
+export function replay(
+  plan: Plan,
+  seen: { market: Market; limits: Limits; amount: number },
+  claimed: number,
+): Replay {
+  const ranking = rank(seen.market, seen.limits, seen.amount);
   const index = ranking.findIndex((c) => samePlan(c.plan, plan));
   const apr = ranking[index]?.apr ?? 0;
   return {
@@ -114,6 +126,7 @@ export function replay(plan: Plan, evidence: Evidence): Replay {
     candidates: ranking.length,
     apr,
     bestApr: ranking[0]?.apr ?? 0,
-    matches: index >= 0 && Math.abs(apr - evidence.apr) < 1e-9,
+    claimed,
+    matches: index >= 0 && Math.abs(apr - claimed) <= tolerance(claimed),
   };
 }

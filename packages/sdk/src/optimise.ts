@@ -52,6 +52,14 @@ export function withoutPosition(market: Market, own: Position): Market {
 }
 
 /**
+ * Blend marks a pool in trouble with a status above 1. Some of those still take
+ * deposits, but a good rate there is a warning, not an offer.
+ */
+export function isOpen(venue: { status: number }): boolean {
+  return venue.status <= 1;
+}
+
+/**
  * Expected yearly return of a plan for a deposit of `amount`, including the
  * effect the deposit itself has on rates. `null` if the pools cannot take it.
  */
@@ -62,7 +70,7 @@ export function expectedApr(market: Market, plan: Plan, amount: number): number 
     const venue = venues[i];
     if (!venue) return null;
     if (weight === 0) continue;
-    if (venue.status > 3) return null;
+    if (!isOpen(venue)) return null;
     const share = weight / 10_000;
     apr += share * supplyApr(shift(venue.base, { supplied: amount * share }));
   }
@@ -71,7 +79,8 @@ export function expectedApr(market: Market, plan: Plan, amount: number): number 
 
   const from = venues[carry.borrowFrom];
   const to = venues[carry.lendTo];
-  if (!from || !to || from.status > 1 || to.status > 3) return null;
+  if (!from || !to || !isOpen(from) || !isOpen(to)) return null;
+  if (basePrice <= 0 || quotePrice <= 0) return null;
   const collateral = (plan.weightsBps[carry.borrowFrom] ?? 0) / 10_000;
   const debtShare = (collateral * carry.ltvBps) / 10_000;
   const loan = (amount * debtShare * basePrice) / quotePrice;
@@ -83,14 +92,16 @@ export function expectedApr(market: Market, plan: Plan, amount: number): number 
   return apr + debtShare * spread;
 }
 
-/** Every way to split 100% over `venues` places in 5% steps. */
-function* splits(venues: number, maxBps: number, left = 10_000): Generator<number[]> {
-  if (venues === 1) {
-    if (left <= maxBps) yield [left];
+/** Every way to split `left` over these venues in 5% steps. Closed ones get 0. */
+function* splits(open: boolean[], maxBps: number, left: number): Generator<number[]> {
+  const [usable, ...others] = open;
+  const most = usable ? Math.min(left, maxBps) : 0;
+  if (others.length === 0) {
+    if (left <= most) yield [left];
     return;
   }
-  for (let first = 0; first <= Math.min(left, maxBps); first += STEP_BPS) {
-    for (const rest of splits(venues - 1, maxBps, left - first)) yield [first, ...rest];
+  for (let first = 0; first <= most; first += STEP_BPS) {
+    for (const rest of splits(others, maxBps, left - first)) yield [first, ...rest];
   }
 }
 
@@ -113,7 +124,11 @@ function* carries(venues: number, maxLtvBps: number): Generator<Carry | null> {
 export function rank(market: Market, limits: Limits, amount: number): Candidate[] {
   const count = market.venues.length;
   const found: Candidate[] = [];
-  for (const weightsBps of splits(count, limits.maxWeightBps)) {
+  const open = market.venues.map(isOpen);
+  // With too few open pools for the limits, the rest of the money stays idle.
+  const room = open.filter(Boolean).length * limits.maxWeightBps;
+  const invested = Math.min(10_000, Math.floor(room / STEP_BPS) * STEP_BPS);
+  for (const weightsBps of splits(open, limits.maxWeightBps, invested)) {
     for (const carry of carries(count, limits.maxLtvBps)) {
       if (carry && !weightsBps[carry.borrowFrom]) continue;
       const plan = { weightsBps, carry };

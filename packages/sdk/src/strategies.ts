@@ -1,8 +1,9 @@
 import { fromUnits } from "./amount.ts";
 import { fromRawPlan, registryContract, strategyContract } from "./contracts.ts";
-import { decodeEvidence, type Evidence } from "./decision.ts";
-import { type Market, observe } from "./market.ts";
+import { decodeEvidence, type Evidence, type Replay, replay } from "./decision.ts";
+import { fromReading, type Market, marketFor, observe } from "./market.ts";
 import { expectedApr, type Limits, type Plan, type Position, withoutPosition } from "./optimise.ts";
+import { assessRisk, type Risk } from "./risk.ts";
 
 export interface Checkpoint {
   /** Unix seconds. */
@@ -32,6 +33,8 @@ export interface Strategy {
   totalShares: number;
   /** Total value, in the asset people deposit. */
   value: number;
+  /** The same in dollars, at the oracle's price. */
+  valueUsd: number;
   idle: number;
   supplied: number[];
   debt: number;
@@ -40,6 +43,7 @@ export interface Strategy {
   sharePrice: number;
   /** Yearly return at current pool rates, after fees. Not a promise. */
   apr: number | null;
+  risk: Risk | null;
   history: Checkpoint[];
 }
 
@@ -50,6 +54,8 @@ export interface LoggedDecision {
   plan: Plan;
   note: string;
   evidence: Evidence | null;
+  /** The market the contract saw, and what the strategy was worth. */
+  seen: { market: Market; amount: number };
   evidenceHash: string;
 }
 
@@ -70,18 +76,6 @@ export function positionOf(s: Strategy): Position {
 /** Return after the creator's and the protocol's share of profit. */
 export function afterFees(apr: number, s: { creatorFeeBps: number; protocolFeeBps: number }) {
   return apr > 0 ? apr * (1 - (s.creatorFeeBps + s.protocolFeeBps) / 10_000) : apr;
-}
-
-/** Reorder the observed venues to match the order in a mandate. */
-export function marketFor(market: Market, venues: string[]): Market {
-  return {
-    ...market,
-    venues: venues.map((address) => {
-      const venue = market.venues.find((v) => v.address === address);
-      if (!venue) throw new Error(`Unknown venue ${address}`);
-      return venue;
-    }),
-  };
 }
 
 export async function listStrategyIds(): Promise<string[]> {
@@ -134,7 +128,9 @@ export async function getStrategy(id: string, market?: Market): Promise<Strategy
     lent: fromUnits(raw.lent),
     ltvBps: raw.ltv_bps,
     sharePrice: raw.total_shares > 0n ? Number(raw.nav) / Number(raw.total_shares) : 1,
+    valueUsd: 0,
     apr: null,
+    risk: null,
     history: historyTx.result.map((p) => ({
       time: Number(p.timestamp),
       sharePrice: Number(p.share_price) / PRICE_SCALE,
@@ -142,7 +138,10 @@ export async function getStrategy(id: string, market?: Market): Promise<Strategy
   };
   const known = strategy.venues.every((v) => live.venues.some((x) => x.address === v));
   if (known) {
-    const own = withoutPosition(marketFor(live, strategy.venues), positionOf(strategy));
+    const facing = marketFor(live, strategy);
+    strategy.valueUsd = strategy.value * facing.basePrice;
+    strategy.risk = assessRisk(facing, strategy.limits, strategy.plan);
+    const own = withoutPosition(facing, positionOf(strategy));
     const gross = expectedApr(own, strategy.plan, strategy.value);
     strategy.apr = gross === null ? null : afterFees(gross, strategy);
   }
@@ -155,19 +154,28 @@ export async function listStrategies(): Promise<Strategy[]> {
   const settled = await Promise.allSettled(ids.map((id) => getStrategy(id, market)));
   return settled
     .flatMap((r) => (r.status === "fulfilled" ? [r.value] : []))
-    .sort((a, b) => b.value - a.value);
+    .sort((a, b) => b.valueUsd - a.valueUsd);
 }
 
-export async function getDecision(id: string, index: number): Promise<LoggedDecision | null> {
-  const raw = (await strategyContract(id).decision({ index })).result;
+export async function getDecision(
+  s: Pick<Strategy, "id" | "asset" | "quote" | "venues">,
+  index: number,
+): Promise<LoggedDecision | null> {
+  const raw = (await strategyContract(s.id).decision({ index })).result;
   if (!raw) return null;
+  const evidence = decodeEvidence(raw.evidence);
   return {
     index,
     time: Number(raw.timestamp),
     ledger: raw.ledger,
     plan: fromRawPlan(raw.plan),
     note: raw.note,
-    evidence: decodeEvidence(raw.evidence),
+    evidence,
+    seen: {
+      market: fromReading(raw.reading, s, raw.ledger),
+      // The opening plan is stored before the first deposit arrives.
+      amount: raw.reading.value > 0n ? fromUnits(raw.reading.value) : (evidence?.amount ?? 0),
+    },
     evidenceHash: Array.from(raw.evidence_hash, (b) => b.toString(16).padStart(2, "0")).join(""),
   };
 }
@@ -176,8 +184,13 @@ export async function getDecision(id: string, index: number): Promise<LoggedDeci
 export async function getDecisions(s: Strategy, limit = 10): Promise<LoggedDecision[]> {
   const first = Math.max(0, s.decisions - limit);
   const indexes = Array.from({ length: s.decisions - first }, (_, i) => s.decisions - 1 - i);
-  const all = await Promise.all(indexes.map((i) => getDecision(s.id, i)));
+  const all = await Promise.all(indexes.map((i) => getDecision(s, i)));
   return all.filter((d) => d !== null);
+}
+
+/** Judge a decision on the market the contract saw. Null if nothing was claimed. */
+export function checkDecision(s: { limits: Limits }, d: LoggedDecision): Replay | null {
+  return d.evidence && replay(d.plan, { ...d.seen, limits: s.limits }, d.evidence.apr);
 }
 
 export async function getHolding(s: Strategy, who: string): Promise<Holding> {

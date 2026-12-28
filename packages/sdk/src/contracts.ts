@@ -59,6 +59,22 @@ export interface RawSnapshot {
   lent: bigint;
   ltv_bps: number;
 }
+export interface RawFigures {
+  supplied: bigint;
+  borrowed: bigint;
+  ir_mod: bigint;
+  target: number;
+  max_util: number;
+  curve: number[];
+  c_factor: number;
+  l_factor: number;
+}
+export interface RawReading {
+  value: bigint;
+  base_price: bigint;
+  quote_price: bigint;
+  venues: { status: number; take: number; reserves: RawFigures[] }[];
+}
 export interface RawLogEntry {
   timestamp: bigint;
   ledger: number;
@@ -66,6 +82,7 @@ export interface RawLogEntry {
   note: string;
   evidence: Uint8Array;
   evidence_hash: Uint8Array;
+  reading: RawReading;
 }
 
 export interface StrategyContract {
