@@ -1,6 +1,6 @@
 //! What a mandate may say, and what a plan may do under it.
 use soroban_sdk::{Env, Vec};
-use supercargo_interfaces::strategy::{Carry, LogEntry, Mandate, Memo, Plan, BPS};
+use supercargo_interfaces::strategy::{Carry, LogEntry, Mandate, Memo, Plan, Reading, BPS};
 
 use crate::error::Error;
 
@@ -65,7 +65,7 @@ pub fn check_memo(memo: &Memo) -> Result<(), Error> {
     ok.then_some(()).ok_or(Error::MemoTooLong)
 }
 
-pub fn log_entry(e: &Env, plan: Plan, memo: Memo) -> LogEntry {
+pub fn log_entry(e: &Env, plan: Plan, memo: Memo, reading: Reading) -> LogEntry {
     LogEntry {
         timestamp: e.ledger().timestamp(),
         ledger: e.ledger().sequence(),
@@ -73,5 +73,6 @@ pub fn log_entry(e: &Env, plan: Plan, memo: Memo) -> LogEntry {
         evidence_hash: e.crypto().sha256(&memo.evidence).to_bytes(),
         note: memo.note,
         evidence: memo.evidence,
+        reading,
     }
 }

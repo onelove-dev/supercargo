@@ -82,6 +82,13 @@ impl MockPool {
         e.storage().persistent().set(&Key::Reserve(asset), &reserve);
     }
 
+    pub fn set_totals(e: Env, asset: Address, supplied: i128, borrowed: i128) {
+        let mut reserve = Self::get_reserve(e.clone(), asset.clone());
+        reserve.data.b_supply = supplied;
+        reserve.data.d_supply = borrowed;
+        e.storage().persistent().set(&Key::Reserve(asset), &reserve);
+    }
+
     pub fn set_price(e: Env, asset: Address, price: i128) {
         let data = PriceData {
             price,
@@ -231,6 +238,7 @@ impl MockPool {
             collateral += held * price.price / SCALAR_7 * r.config.c_factor as i128 / SCALAR_7;
             debt += owed * price.price / SCALAR_7 * SCALAR_7 / r.config.l_factor as i128;
         }
-        debt == 0 || collateral > debt
+        // Blend asks for a hair more than the debt.
+        debt == 0 || collateral >= debt + debt / 100_000 + 1
     }
 }

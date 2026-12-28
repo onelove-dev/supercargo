@@ -5,8 +5,8 @@ use soroban_sdk::{
     vec, Address, Env, IntoVal, Symbol, Vec,
 };
 use supercargo_interfaces::{
-    blend::{self, Asset, OracleClient, PoolClient, Request, RATE_SCALE},
-    strategy::{Mandate, Plan, BPS},
+    blend::{self, Asset, OracleClient, PoolClient, Request, Reserve, RATE_SCALE},
+    strategy::{Figures, Mandate, Plan, Reading, VenueReading, BPS},
 };
 
 use crate::{error::Error, storage};
@@ -15,7 +15,7 @@ use crate::{error::Error, storage};
 const MAX_PRICE_AGE: u64 = 3_600;
 /// Moves smaller than this are skipped: Blend rejects amounts that round to
 /// zero shares.
-const DUST: i128 = 100;
+pub const DUST: i128 = 100;
 
 pub struct Book {
     pub idle: i128,
@@ -82,6 +82,19 @@ impl Book {
             debt,
             lent,
             quote_idle,
+        }
+    }
+
+    /// Nothing in any venue: a strategy that is about to open.
+    pub fn empty(e: &Env, m: &Mandate) -> Book {
+        let mut supplied = Vec::new(e);
+        m.venues.iter().for_each(|_| supplied.push_back(0));
+        Book {
+            idle: 0,
+            supplied,
+            debt: 0,
+            lent: 0,
+            quote_idle: 0,
         }
     }
 
@@ -160,6 +173,52 @@ impl Price {
 
     pub fn to_quote(&self, base_amount: i128) -> i128 {
         mul_div(base_amount, self.base, self.quote)
+    }
+}
+
+/// Read every venue and the oracle, leaving out the strategy's own position so
+/// that the figures show the market it had to choose in.
+pub fn read(e: &Env, m: &Mandate, plan: &Plan, book: &Book, value: i128) -> Reading {
+    let own = |i: u32, venue: Option<u32>, amount: i128| if venue == Some(i) { amount } else { 0 };
+    let carry = plan.carry.as_ref();
+    let mut venues = Vec::new(e);
+    for (i, venue) in m.venues.iter().enumerate() {
+        let i = i as u32;
+        let pool = PoolClient::new(e, &venue);
+        let config = pool.get_config();
+        let supplied = book.supplied.get(i).unwrap_or(0);
+        let mut reserves = vec![e, figures(e, &pool, &m.asset, supplied, 0)];
+        if let Some(quote) = &m.quote {
+            let lent = own(i, carry.map(|c| c.lend_to), book.lent);
+            let debt = own(i, carry.map(|c| c.borrow_from), book.debt);
+            reserves.push_back(figures(e, &pool, quote, lent, debt));
+        }
+        venues.push_back(VenueReading {
+            status: config.status,
+            take: config.bstop_rate,
+            reserves,
+        });
+    }
+    let price = Price::load(e, m, plan).ok();
+    Reading {
+        value,
+        base_price: price.as_ref().map_or(0, |p| p.base),
+        quote_price: price.as_ref().map_or(0, |p| p.quote),
+        venues,
+    }
+}
+
+fn figures(e: &Env, pool: &PoolClient, asset: &Address, lent: i128, debt: i128) -> Figures {
+    let Reserve { config, data, .. } = pool.get_reserve(asset);
+    Figures {
+        supplied: (mul_div(data.b_supply, data.b_rate, RATE_SCALE) - lent).max(0),
+        borrowed: (mul_div(data.d_supply, data.d_rate, RATE_SCALE) - debt).max(0),
+        ir_mod: data.ir_mod,
+        target: config.util,
+        max_util: config.max_util,
+        curve: vec![e, config.r_base, config.r_one, config.r_two, config.r_three],
+        c_factor: config.c_factor,
+        l_factor: config.l_factor,
     }
 }
 

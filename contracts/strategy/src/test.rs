@@ -1,5 +1,7 @@
 extern crate std;
 
+mod random;
+
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
@@ -328,6 +330,21 @@ fn everyone_can_leave_a_losing_carry() {
     assert_eq!(s.snapshot().members, 0);
 }
 
+/// Found by the random tests: the margin on a loss of one unit rounded to zero.
+#[test]
+fn the_last_member_can_leave_after_losing_a_single_unit() {
+    let w = World::new();
+    let s = w.launch(w.carry(6_000, 4_000, 4_000));
+    w.a.set_rates(
+        &w.usd.address,
+        &RATE_SCALE,
+        &(RATE_SCALE + RATE_SCALE / 100_000_000),
+    );
+    s.close();
+    s.exit(&w.creator, &(100 * ONE), &0);
+    assert_eq!(s.snapshot().members, 0);
+}
+
 #[test]
 fn a_stale_price_blocks_joining_but_not_leaving() {
     let w = World::new();
@@ -482,6 +499,47 @@ fn every_decision_is_stored_with_a_hash_of_its_evidence() {
     assert_eq!(entry.evidence_hash, hash);
     assert_eq!(entry.plan, w.plan(10_000, 0));
     assert_eq!(s.decision(&1), None);
+}
+
+/// The operator's memo says nothing about the market. The contract looks.
+#[test]
+fn a_decision_records_the_market_the_contract_saw() {
+    let w = World::new();
+    let s = w.launch(w.carry(6_000, 4_000, 4_000));
+    let opening = s.decision(&0).unwrap().reading;
+    assert_eq!((opening.value, opening.venues.len()), (0, 2));
+
+    w.wait(3_600);
+    s.rebalance(&w.plan(5_000, 5_000), &w.memo());
+    let reading = s.decision(&1).unwrap().reading;
+    assert_eq!(reading.value, 100 * ONE);
+    assert_eq!((reading.base_price, reading.quote_price), (ONE / 2, ONE));
+    let venue = reading.venues.get_unchecked(0);
+    assert_eq!((venue.status, venue.take), (0, 1_000_000));
+    let [xlm, usd] = [0, 1].map(|i| venue.reserves.get_unchecked(i));
+    assert_eq!((xlm.target, xlm.c_factor), (7_000_000, 9_000_000));
+    assert_eq!(usd.curve, vec![&w.e, 5_000, 300_000, 1_000_000, 10_000_000]);
+}
+
+/// Without this, a strategy would mistake its own deposit for the market's.
+#[test]
+fn a_reading_leaves_out_the_strategys_own_money() {
+    let w = World::new();
+    let s = w.launch(w.carry(6_000, 4_000, 4_000));
+    // The pools say 1,000 of each. 60 and 40 XLM, and 12 USD, are ours.
+    for pool in [&w.a, &w.b] {
+        pool.set_totals(&w.xlm.address, &(1_000 * ONE), &(500 * ONE));
+        pool.set_totals(&w.usd.address, &(1_000 * ONE), &(500 * ONE));
+    }
+    w.wait(3_600);
+    s.rebalance(&w.plan(5_000, 5_000), &w.memo());
+    let venues = s.decision(&1).unwrap().reading.venues;
+    let amounts = |venue: u32, asset: u32| {
+        let f = venues.get_unchecked(venue).reserves.get_unchecked(asset);
+        (f.supplied / ONE, f.borrowed / ONE)
+    };
+    assert_eq!((amounts(0, 0), amounts(1, 0)), ((940, 500), (960, 500)));
+    assert_eq!((amounts(0, 1), amounts(1, 1)), ((1_000, 488), (988, 500)));
 }
 
 #[test]

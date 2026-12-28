@@ -64,12 +64,53 @@ pub struct Plan {
     pub carry: CarryPlan,
 }
 
-/// Why a plan was chosen: a sentence for people, and the data it was based on.
+/// Why a plan was chosen: a sentence for people, and who or what chose it.
+/// The market data is not here: the contract reads that itself.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Memo {
     pub note: String,
     pub evidence: Bytes,
+}
+
+/// One asset in one pool, as the contract read it. Amounts leave out what the
+/// strategy itself holds there. Rates and factors keep Blend's 7 decimals.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Figures {
+    pub supplied: i128,
+    pub borrowed: i128,
+    pub ir_mod: i128,
+    pub target: u32,
+    pub max_util: u32,
+    /// `r_base`, `r_one`, `r_two`, `r_three`.
+    pub curve: Vec<u32>,
+    pub c_factor: u32,
+    pub l_factor: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VenueReading {
+    pub status: u32,
+    /// The pool's own cut of the interest.
+    pub take: u32,
+    /// The base asset, then the quote asset if the mandate has one.
+    pub reserves: Vec<Figures>,
+}
+
+/// The market at the moment of a decision, read by the contract from the pools
+/// and their oracle. The operator cannot supply or change any of it, so a
+/// decision can be judged against data it had no hand in.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reading {
+    /// What the strategy was worth, in the base asset. Zero before it opens.
+    pub value: i128,
+    /// Oracle prices. Zero if the mandate has no quote asset, or no fresh price.
+    pub base_price: i128,
+    pub quote_price: i128,
+    pub venues: Vec<VenueReading>,
 }
 
 /// A decision, kept on chain.
@@ -82,6 +123,7 @@ pub struct LogEntry {
     pub note: String,
     pub evidence: Bytes,
     pub evidence_hash: BytesN<32>,
+    pub reading: Reading,
 }
 
 /// Terms the registry fixes when it deploys a strategy.

@@ -70,7 +70,8 @@ impl Strategy {
         let now = e.ledger().timestamp();
         storage::set_terms(&e, &terms);
         storage::set_mandate(&e, &mandate);
-        storage::set_log(&e, 0, &rules::log_entry(&e, plan.clone(), memo));
+        let reading = book::read(&e, &mandate, &plan, &Book::empty(&e, &mandate), 0);
+        storage::set_log(&e, 0, &rules::log_entry(&e, plan.clone(), memo, reading));
         storage::set_state(
             &e,
             &State {
@@ -224,7 +225,8 @@ impl Strategy {
     }
 
     /// Move the money to a new plan. Only the operator, only inside the
-    /// mandate, and only with a reason that is stored on chain.
+    /// mandate, and only with a reason that is stored on chain,
+    /// next to the market as the contract itself saw it.
     pub fn rebalance(e: Env, plan: Plan, memo: Memo) -> Result<i128, Error> {
         storage::terms(&e).operator.require_auth();
         storage::extend_instance(&e);
@@ -239,6 +241,8 @@ impl Strategy {
 
         let mut book = Book::load(&e, &m, &state.plan);
         let nav_before = book.nav(&e, &m, &state.plan)?;
+        // Before anything moves, so it shows what the operator had to go on.
+        let reading = book::read(&e, &m, &state.plan, &book, nav_before);
 
         // 1. Free the collateral: close a carry that moves, shrink one that stays.
         let same_route = match (state.plan.carry.as_ref(), plan.carry.as_ref()) {
@@ -282,7 +286,7 @@ impl Strategy {
             return Err(Error::ValueLost);
         }
 
-        let entry = rules::log_entry(&e, plan.clone(), memo);
+        let entry = rules::log_entry(&e, plan.clone(), memo, reading);
         let evidence_hash = entry.evidence_hash.clone();
         let decision = state.decisions;
         storage::set_log(&e, decision, &entry);
@@ -449,12 +453,13 @@ impl Strategy {
         let price = plan.carry.as_ref().map(|_| Price::load(e, m, plan));
         if let (Some(price), true) = (price, owes > quote) {
             let loss = price?.to_base_up(owes - quote);
-            let margin = if shares == total {
-                LAST_SHORTFALL_MARGIN_BPS
+            withheld = if shares == total {
+                // On a loss of one unit the margin rounds to nothing, and the
+                // pool would not release the rest. Hence the dust.
+                loss + bps(loss, LAST_SHORTFALL_MARGIN_BPS) + book::DUST
             } else {
-                SHORTFALL_MARGIN_BPS
+                loss + bps(loss, SHORTFALL_MARGIN_BPS)
             };
-            withheld = loss + bps(loss, margin);
         }
 
         let mut base = part(book.idle);
