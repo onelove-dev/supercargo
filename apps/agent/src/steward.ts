@@ -59,13 +59,23 @@ export interface Review {
   action: "rebalance" | "hold" | "wait";
 }
 
-/** What a new plan must earn over the current one, per year. */
-export function hurdle(from: Plan, to: Plan): number {
+/** The part of a strategy that a change of plan moves into or out of liquidity. */
+function traded(from: Plan, to: Plan): number {
   const moved = to.liquidityBps.reduce(
     (sum, w, i) => sum + Math.abs(w - (from.liquidityBps[i] ?? 0)),
     0,
   );
-  return MIN_GAIN + ((moved / 10_000) * TRADING_COST) / PAYBACK_YEARS;
+  return moved / 10_000;
+}
+
+/** What a new plan must earn over the current one, per year. */
+export function hurdle(from: Plan, to: Plan): number {
+  return MIN_GAIN + (traded(from, to) * TRADING_COST) / PAYBACK_YEARS;
+}
+
+/** Whether the contract would accept this now, for example within its loss limits. */
+async function accepted(s: Strategy, decision: Decision): Promise<boolean> {
+  return (await buildRebalance(s, decision)).result.isOk();
 }
 
 /** Look at the market and publish a new strategy, with the first deposit. */
@@ -82,6 +92,7 @@ export async function review(
   strategy: Strategy,
   live: Market,
   now = Date.now() / 1000,
+  allows = accepted,
 ): Promise<Review> {
   const market = withoutPosition(marketFor(live, strategy), positionOf(strategy));
   const { limits, value, plan } = strategy;
@@ -91,11 +102,20 @@ export async function review(
   if (ranking.length === 0) {
     return { strategy, decision: null, now: current, next: null, action: "hold" };
   }
-  const better = ranking.filter(
+  let better = ranking.filter(
     (c) => !samePlan(c.plan, plan) && (current === null || c.apr - current >= hurdle(plan, c.plan)),
   );
   const cooling = now < strategy.lastRebalance + strategy.cooldown;
-  const action = better.length === 0 ? "hold" : cooling ? "wait" : "rebalance";
+  let action: Review["action"] = better.length === 0 ? "hold" : cooling ? "wait" : "rebalance";
+  // The contract may refuse to trade: it limits what moves can lose. Moves
+  // that only lend are still open then.
+  const [best] = better;
+  if (action === "rebalance" && best && traded(plan, best.plan) > 0) {
+    if (!(await allows(strategy, decide(market, limits, value, best)))) {
+      better = better.filter((c) => traded(plan, c.plan) === 0);
+      if (better.length === 0) action = "wait";
+    }
+  }
   // Asking the model costs money, so do it only when its answer will be used.
   const pick =
     action === "rebalance"

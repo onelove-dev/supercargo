@@ -181,6 +181,42 @@ test("without a usable answer, the optimiser picks the best plan that clears its
   assert.equal(move.next, lend.apr);
 });
 
+test("a trade the contract refuses is not put to the model, but lending still is", async () => {
+  const trading = { minLiquidityBps: 0, maxLiquidityBps: 6_000, maxGapBps: 500, arbitrage: false };
+  const exchange = (address: string) => ({
+    address,
+    name: address,
+    base: 1_000_000,
+    quote: 10_000_000,
+    fee: 0.003,
+    feeApr: 5,
+  });
+  const live = { ...market(), exchanges: [exchange("X"), exchange("Y")] };
+  const at = (weightsBps: number[]) => {
+    const current = strategy(weightsBps);
+    return {
+      ...current,
+      asset: XLM.address,
+      exchanges: ["X", "Y"],
+      limits: { ...LEND, trading },
+      plan: { ...current.plan, liquidityBps: [0, 0] },
+    };
+  };
+  answer({ candidate: 1, note: "Best on the list." });
+  const trades = (r: { decision: { plan: { liquidityBps: number[] } } | null }) =>
+    r.decision?.plan.liquidityBps.some((w) => w > 0);
+
+  const allowed = await review(at([3_000, 7_000]), live, 10_000, async () => true);
+  assert.deepEqual([allowed.action, trades(allowed)], ["rebalance", true]);
+  const refused = await review(at([3_000, 7_000]), live, 10_000, async () => false);
+  assert.deepEqual([refused.action, trades(refused)], ["rebalance", false]);
+
+  const asked = calls.length;
+  const stuck = await review(at([7_000, 3_000]), live, 10_000, async () => false);
+  assert.equal(stuck.action, "wait");
+  assert.equal(calls.length, asked);
+});
+
 const RECIPE = {
   name: "Steady Tide",
   asset: "USDC",
