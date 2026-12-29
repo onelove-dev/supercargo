@@ -80,7 +80,7 @@ A pool's price can be pushed for one transaction, and one oracle can be wrong. S
 - the exchange it is about to use
 - at least one other exchange pool. It can belong to the same exchange, with a different fee
 
-If they do not, the transaction fails. On testnet this matters: on 29 December 2026 XLM cost 23%, 32% and 62% less in the three pools than outside, so no strategy could add liquidity, and none that must hold some could be published. A day earlier the two Aquarius pools agreed with it.
+If they do not, the transaction fails. On testnet this matters: on 29 December 2026 XLM cost 23%, 32% and 62% less in the three pools than outside, so no strategy could add liquidity, and none that must hold some could be published. A day earlier the two Aquarius pools agreed with it. That is why Fair Wind only lends at the moment. Its rules allow up to 60% in liquidity, once prices agree.
 
 Arbitrage lives off such a difference, so it has a different test. The contract buys on one exchange and sells on the other in one transaction, and reverts unless it ends with at least the profit the agent asked for. The hosted agent uses at most 5% of a strategy, at most once in six hours. Gaps on testnet last because nobody trades there, and returns made from them would mean nothing.
 
@@ -119,24 +119,24 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 
 ## On testnet
 
-| What                                              | Where                                                                                                                            |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Registry                                          | [`CBC6WQXU…HPQQEY`](https://stellar.expert/explorer/testnet/contract/CBC6WQXUU5JXZ3HLDCRPFUUEZSNUTPKYUUOPDT4DRHT4NJXMZNHPQQEY)   |
-| Strategy: Harbour Dollars, lends USDC             | [`CCU3UMPZ…UZVH73`](https://stellar.expert/explorer/testnet/contract/CCU3UMPZ3ZXSHL6UJGUUQNFUQXYYNKAA7Z2OEI37UQX5WWEN4NUZVH73)   |
-| Strategy: Fair Wind, lends and earns trading fees | [`CBEFI43Z…37PX6E`](https://stellar.expert/explorer/testnet/contract/CBEFI43ZORTUOCID76QSV5746SQ7NN4JSA4ZOT6R5JJJP7N4RX37PX6E)   |
-| Strategy: Trade Wind, lends and arbitrages        | [`CCDPD6RR…N5KDM2`](https://stellar.expert/explorer/testnet/contract/CCDPD6RRTUUY6QMJAGYMGO5Z47O77FTUW3SMH5P3UKFCYDLJQQN5KDM2)   |
-| Strategy: Northbound Dollars, may borrow XLM      | [`CDN4C375…YACOVQ`](https://stellar.expert/explorer/testnet/contract/CDN4C375H4SUB4GFKUKWQDZAMOXLBFCRTSHUP5JGKNFGQAWKAZYACOVQ)   |
-| Strategy: First Watch, lends XLM                  | [`CA6E2NW7…GZWKSH`](https://stellar.expert/explorer/testnet/contract/CA6E2NW7YEVBN6KRNBR4DQRTEFYKHK5SOE7CXFETMON5NF4UBVGZWKSH)   |
-| Publish with Aquarius liquidity                   | [`6d846fcb…2dc725`](https://stellar.expert/explorer/testnet/tx/6d846fcb39ef23494de7be79aeaab76a8a153e8c3f2ce9f499ebd793ed2dc725) |
-| A member joins, and part becomes liquidity        | [`f43c9d7b…8bde1f`](https://stellar.expert/explorer/testnet/tx/f43c9d7b8f7cd4993a5fc8f6fba6057a1073f8ffa9ba0a13c4486e6aed8bde1f) |
-| The member leaves in full                         | [`dcae253b…f81002`](https://stellar.expert/explorer/testnet/tx/dcae253b1604d33d0c16661233885514bedc74fc95e77313a8c2b10cc3f81002) |
-| The agent buys on Soroswap and sells on Aquarius  | [`10edfad5…aef65f`](https://stellar.expert/explorer/testnet/tx/10edfad5340507f1db7275b69eca4a834d66b0ce3abc68c20f3e0ecbe6aef65f) |
-| Claude Opus 5.6 picks a move                      | [`e7ddfa00…00efc9`](https://stellar.expert/explorer/testnet/tx/e7ddfa00d8b8c9fcf10ecf0189c3244d792ba214c83144c6b8bfafc3ba00efc9) |
+| What                                             | Where                                                                                                                            |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Registry                                         | [`CBC6WQXU…HPQQEY`](https://stellar.expert/explorer/testnet/contract/CBC6WQXUU5JXZ3HLDCRPFUUEZSNUTPKYUUOPDT4DRHT4NJXMZNHPQQEY)   |
+| Strategy: Harbour Dollars, lends USDC            | [`CCU3UMPZ…UZVH73`](https://stellar.expert/explorer/testnet/contract/CCU3UMPZ3ZXSHL6UJGUUQNFUQXYYNKAA7Z2OEI37UQX5WWEN4NUZVH73)   |
+| Strategy: Fair Wind, may earn trading fees       | [`CCA7NM6Z…IO53UI`](https://stellar.expert/explorer/testnet/contract/CCA7NM6ZPEF726OJYKPCI6WTMJXKPOK3Z7EUU2BB7DFUX64UCUIO53UI)   |
+| Strategy: Trade Wind, lends and arbitrages       | [`CCDPD6RR…N5KDM2`](https://stellar.expert/explorer/testnet/contract/CCDPD6RRTUUY6QMJAGYMGO5Z47O77FTUW3SMH5P3UKFCYDLJQQN5KDM2)   |
+| Strategy: Northbound Dollars, may borrow XLM     | [`CDN4C375…YACOVQ`](https://stellar.expert/explorer/testnet/contract/CDN4C375H4SUB4GFKUKWQDZAMOXLBFCRTSHUP5JGKNFGQAWKAZYACOVQ)   |
+| Strategy: First Watch, lends XLM                 | [`CA6E2NW7…GZWKSH`](https://stellar.expert/explorer/testnet/contract/CA6E2NW7YEVBN6KRNBR4DQRTEFYKHK5SOE7CXFETMON5NF4UBVGZWKSH)   |
+| Publish with Aquarius liquidity                  | [`6d846fcb…2dc725`](https://stellar.expert/explorer/testnet/tx/6d846fcb39ef23494de7be79aeaab76a8a153e8c3f2ce9f499ebd793ed2dc725) |
+| A member joins, and part becomes liquidity       | [`f43c9d7b…8bde1f`](https://stellar.expert/explorer/testnet/tx/f43c9d7b8f7cd4993a5fc8f6fba6057a1073f8ffa9ba0a13c4486e6aed8bde1f) |
+| The member leaves in full                        | [`dcae253b…f81002`](https://stellar.expert/explorer/testnet/tx/dcae253b1604d33d0c16661233885514bedc74fc95e77313a8c2b10cc3f81002) |
+| The agent buys on Soroswap and sells on Aquarius | [`10edfad5…aef65f`](https://stellar.expert/explorer/testnet/tx/10edfad5340507f1db7275b69eca4a834d66b0ce3abc68c20f3e0ecbe6aef65f) |
+| Claude Opus 5.6 picks a move                     | [`e7ddfa00…00efc9`](https://stellar.expert/explorer/testnet/tx/e7ddfa00d8b8c9fcf10ecf0189c3244d792ba214c83144c6b8bfafc3ba00efc9) |
 
 ## What is not finished
 
 - **The rates are not realistic.** Blend, Aquarius, Soroswap and Reflector are the real contracts, but testnet has little activity. Pools pay far more than on mainnet, and prices drift apart. The oracle that Blend's testnet pools use is a mock with a wrong XLM price. Blend sizes loans by it, so the contract uses it for loans too, and when a member leaves a loan that lost money. It is never used to trade. Dollar totals and the MCP spending limit use Reflector, and fall back to the mock only if Reflector has no price.
-- **Strategies published before 29 December 2026 have no loss limits.** The code of a strategy cannot be changed once it is published, and that includes all those listed above. In one that may hold exchange liquidity, such as Fair Wind, a dishonest creator can still drain the money. The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. Join one only if you trust its creator. The website says on each strategy's page which kind it is. Strategies that only lend, or only trade price gaps, are not exposed to this.
+- **Strategies published before 29 December 2026 have no loss limits.** The code of a strategy cannot be changed once it is published, and of those listed above only Fair Wind has the limits. In an older one that may hold exchange liquidity, such as Second Mate, a dishonest creator can still drain the money. The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. Join one only if you trust its creator. The website says on each strategy's page which kind it is. Strategies that only lend, or only trade price gaps, are not exposed to this.
 - **The loss limits have not refused a real trade yet.** Tests with mock exchanges cover them. On testnet we checked that new strategies report them, that a newly named operator cannot act early, and that the change can be called off.
 - **The loss limits make a drain small, not impossible.** With mock exchanges, a strategy of 10,000 XLM and an attack every ten minutes for 16 hours, members kept 34% without the limits and at least 98% with them. What is left:
   - A dishonest operator can still take about 1% a day, up to 2% in the first 24 hours, and about 10% in all.
