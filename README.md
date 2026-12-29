@@ -80,7 +80,7 @@ A pool's price can be pushed for one transaction, and one oracle can be wrong. S
 - the exchange it is about to use
 - at least one other exchange pool. It can belong to the same exchange, with a different fee
 
-If they do not, the transaction fails. On testnet this matters: on 29 December 2026 the three pools were 30%, 48% and 166% from the outside price, so no strategy could add liquidity, and none that must hold some could be published. A day earlier the two Aquarius pools agreed with it.
+If they do not, the transaction fails. On testnet this matters: on 29 December 2026 XLM cost 23%, 32% and 62% less in the three pools than outside, so no strategy could add liquidity, and none that must hold some could be published. A day earlier the two Aquarius pools agreed with it.
 
 Arbitrage lives off such a difference, so it has a different test. The contract buys on one exchange and sells on the other in one transaction, and reverts unless it ends with at least the profit the agent asked for. The hosted agent uses at most 5% of a strategy, at most once in six hours. Gaps on testnet last because nobody trades there, and returns made from them would mean nothing.
 
