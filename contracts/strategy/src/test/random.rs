@@ -211,28 +211,49 @@ impl Voyage<'_> {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 64,
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    })]
-
-    #[test]
-    fn nobody_gains_at_the_cost_of_others(steps in prop::collection::vec(step(), 1..24)) {
-        let w = World::new();
-        let mut mandate = w.mandate();
-        mandate.max_weight_bps = 8_000;
-        let address = w.deploy(mandate, w.carry(6_000, 4_000, 4_000)).address;
-        let s = StrategyClient::new(&w.e, &address);
-        StellarAssetClient::new(&w.e, &w.xlm.address).mint(&w.creator, &(100 * ONE));
-        s.join(&w.creator, &(100 * ONE), &0);
-        let people = (0..PEOPLE).map(|_| Address::generate(&w.e)).collect();
-        let mut voyage = Voyage { s, w, people, price: 50 };
-        for step in &steps {
-            voyage.take(step);
-            voyage.check();
-        }
-        voyage.everyone_leaves();
+fn play(steps: &[Step]) {
+    let w = World::new();
+    let mut mandate = w.mandate();
+    mandate.max_weight_bps = 8_000;
+    let address = w.deploy(mandate, w.carry(6_000, 4_000, 4_000)).address;
+    let s = StrategyClient::new(&w.e, &address);
+    StellarAssetClient::new(&w.e, &w.xlm.address).mint(&w.creator, &(100 * ONE));
+    s.join(&w.creator, &(100 * ONE), &0);
+    let people = (0..PEOPLE).map(|_| Address::generate(&w.e)).collect();
+    let mut voyage = Voyage {
+        s,
+        w,
+        people,
+        price: 50,
+    };
+    for step in steps {
+        voyage.take(step);
+        voyage.check();
     }
+    voyage.everyone_leaves();
+}
+
+/// 64 random histories, in four tests so that they run side by side.
+macro_rules! nobody_gains_at_the_cost_of_others {
+    ($($name:ident)*) => {
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                cases: 16,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            })]
+            $(
+                #[test]
+                fn $name(steps in prop::collection::vec(step(), 1..24)) {
+                    play(&steps);
+                }
+            )*
+        }
+    };
+}
+nobody_gains_at_the_cost_of_others! {
+    nobody_gains_1
+    nobody_gains_2
+    nobody_gains_3
+    nobody_gains_4
 }
