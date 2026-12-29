@@ -1,5 +1,9 @@
 use soroban_sdk::{contracttype, Address, Env, Vec};
-use supercargo_interfaces::strategy::{Checkpoint, LogEntry, Mandate, Member, Plan, Terms, Trade};
+use supercargo_interfaces::strategy::{
+    Checkpoint, Handover, LogEntry, Mandate, Member, Plan, Terms, Trade,
+};
+
+use crate::guard::Losses;
 
 const DAY: u32 = 17_280;
 const EXTEND_TO: u32 = 120 * DAY;
@@ -29,6 +33,8 @@ enum Key {
     State,
     History,
     Trades,
+    Losses,
+    Handover,
     Member(Address),
     Log(u32),
     /// Tokens set aside for someone: (owner, token).
@@ -63,6 +69,27 @@ pub fn set_state(e: &Env, v: &State) {
 
 pub fn state(e: &Env) -> State {
     e.storage().instance().get(&Key::State).unwrap()
+}
+
+pub fn losses(e: &Env) -> Losses {
+    let stored = e.storage().instance().get(&Key::Losses);
+    stored.unwrap_or_default()
+}
+
+pub fn set_losses(e: &Env, v: &Losses) {
+    e.storage().instance().set(&Key::Losses, v);
+}
+
+/// The next operator. Stays here once it has taken over, until it is replaced.
+pub fn handover(e: &Env) -> Option<Handover> {
+    e.storage().instance().get(&Key::Handover)
+}
+
+pub fn set_handover(e: &Env, v: Option<&Handover>) {
+    match v {
+        Some(v) => e.storage().instance().set(&Key::Handover, v),
+        None => e.storage().instance().remove(&Key::Handover),
+    }
 }
 
 pub fn reserved(e: &Env, token: &Address) -> i128 {

@@ -8,9 +8,9 @@ use supercargo_mock_pool::exchange::{
 use super::*;
 
 /// The usual world, with two exchanges that sell 1 USD for 2 XLM.
-struct Sea<'a> {
-    w: World<'a>,
-    aqua: MockAquariusClient<'a>,
+pub struct Sea<'a> {
+    pub w: World<'a>,
+    pub aqua: MockAquariusClient<'a>,
     soro: MockSoroswapClient<'a>,
 }
 
@@ -18,7 +18,7 @@ const AQUA: u32 = 0;
 const SORO: u32 = 1;
 
 impl Sea<'_> {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let w = World::new();
         let e = w.e.clone();
         let (x, u) = (w.xlm.address.clone(), w.usd.address.clone());
@@ -49,12 +49,12 @@ impl Sea<'_> {
         sea
     }
 
-    fn mint(&self, who: &Address, base: i128, quote: i128) {
+    pub fn mint(&self, who: &Address, base: i128, quote: i128) {
         StellarAssetClient::new(&self.w.e, &self.w.xlm.address).mint(who, &base);
         StellarAssetClient::new(&self.w.e, &self.w.usd.address).mint(who, &quote);
     }
 
-    fn mandate(&self) -> Mandate {
+    pub fn mandate(&self) -> Mandate {
         let market = |kind, pool: &Address| Market {
             kind,
             pool: pool.clone(),
@@ -72,14 +72,14 @@ impl Sea<'_> {
         }
     }
 
-    fn plan(&self, a: u32, aqua: u32, soro: u32) -> Plan {
+    pub fn plan(&self, a: u32, aqua: u32, soro: u32) -> Plan {
         Plan {
             liquidity: vec![&self.w.e, aqua, soro],
             ..self.w.plan(a, 0)
         }
     }
 
-    fn launch(&self, mandate: Mandate, plan: Plan) -> StrategyClient<'_> {
+    pub fn launch(&self, mandate: Mandate, plan: Plan) -> StrategyClient<'_> {
         let s = self.w.deploy(mandate, plan);
         self.mint(&self.w.creator, 100 * ONE, 0);
         s.join(&self.w.creator, &(100 * ONE), &0);

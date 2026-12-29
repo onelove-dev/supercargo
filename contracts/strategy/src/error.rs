@@ -42,4 +42,6 @@ pub enum Error {
     TradeNotAllowed = 18,
     /// The arbitrage would not have ended with more than it started with.
     NoProfit = 19,
+    /// Moves have lost as much as they may, for today or for good.
+    LossLimit = 20,
 }

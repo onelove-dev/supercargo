@@ -17,6 +17,7 @@
 mod book;
 mod error;
 mod event;
+mod guard;
 mod market;
 mod rules;
 mod storage;
@@ -26,7 +27,10 @@ mod test;
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Env, Vec};
 use supercargo_interfaces::{
     blend::RATE_SCALE,
-    strategy::{Checkpoint, LogEntry, Mandate, Member, Memo, Payout, Plan, Snapshot, Terms, Trade},
+    strategy::{
+        Checkpoint, Handover, LogEntry, Mandate, Member, Memo, Payout, Plan, Safety, Snapshot,
+        Terms, Trade,
+    },
 };
 
 use book::{bps, mul_div, Book, Price};
@@ -253,7 +257,7 @@ impl Strategy {
     /// mandate, and only with a reason that is stored on chain,
     /// next to the market as the contract itself saw it.
     pub fn rebalance(e: Env, plan: Plan, memo: Memo) -> Result<i128, Error> {
-        storage::terms(&e).operator.require_auth();
+        guard::operator(&e).require_auth();
         storage::extend_instance(&e);
         let m = storage::mandate(&e);
         let mut state = storage::state(&e);
@@ -340,6 +344,11 @@ impl Strategy {
         if nav < nav_before - allowed {
             return Err(Error::ValueLost);
         }
+        // And this bounds all the moves together. A move that only lends is let
+        // through: it loses nothing but rounding, and may be needed for safety.
+        if turnover > 0 {
+            guard::count_loss(&e, nav_before, nav)?;
+        }
 
         let entry = rules::log_entry(&e, plan.clone(), memo, reading);
         let evidence_hash = entry.evidence_hash.clone();
@@ -372,7 +381,7 @@ impl Strategy {
         amount: i128,
         min_profit: i128,
     ) -> Result<i128, Error> {
-        storage::terms(&e).operator.require_auth();
+        guard::operator(&e).require_auth();
         storage::extend_instance(&e);
         let m = storage::mandate(&e);
         let mut state = storage::state(&e);
@@ -463,12 +472,13 @@ impl Strategy {
         storage::set_state(&e, &state);
     }
 
-    /// Hand rebalancing to another key.
+    /// Hand rebalancing to another key, a day from now, so that members who do
+    /// not trust it can leave first. Naming the current operator calls it off.
     pub fn set_operator(e: Env, operator: Address) {
-        let mut terms = storage::terms(&e);
-        terms.creator.require_auth();
-        terms.operator = operator;
-        storage::set_terms(&e, &terms);
+        storage::terms(&e).creator.require_auth();
+        storage::extend_instance(&e);
+        let Handover { operator, from } = guard::hand_over(&e, operator);
+        event::OperatorNamed { operator, from }.publish(&e);
     }
 
     /// Collect fees or quote tokens set aside for `who`.
@@ -500,7 +510,10 @@ impl Strategy {
         };
         let rate = book::reference(&e).unwrap_or(Rate(0));
         Ok(Snapshot {
-            terms: storage::terms(&e),
+            terms: Terms {
+                operator: guard::operator(&e),
+                ..storage::terms(&e)
+            },
             liquidity: book::liquidity(&e, &mandate, &state.plan, rate)?,
             quote_idle: book.quote_idle,
             trades: state.trades,
@@ -521,6 +534,11 @@ impl Strategy {
             lent: book.lent,
             ltv_bps,
         })
+    }
+
+    /// How much moves have lost, and whether another operator is on the way.
+    pub fn safety(e: Env) -> Safety {
+        guard::safety(&e)
     }
 
     pub fn member(e: Env, who: Address) -> Member {

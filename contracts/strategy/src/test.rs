@@ -1,5 +1,6 @@
 extern crate std;
 
+mod guard;
 mod random;
 mod trading;
 
@@ -23,7 +24,7 @@ use crate::{Error, Strategy, StrategyClient};
 const ONE: i128 = 10_000_000;
 const RICH: i128 = 1_000_000 * ONE;
 
-struct World<'a> {
+pub struct World<'a> {
     e: Env,
     xlm: TokenClient<'a>,
     usd: TokenClient<'a>,
@@ -513,9 +514,6 @@ fn only_the_operator_can_rebalance() {
     let signers: std::vec::Vec<Address> = w.e.auths().iter().map(|a| a.0.clone()).collect();
     assert_eq!(signers, [w.operator.clone()]);
 
-    let next = Address::generate(&w.e);
-    s.set_operator(&next);
-    assert_eq!(s.snapshot().terms.operator, next);
     w.e.set_auths(&[]);
     assert!(s.try_rebalance(&w.plan(10_000, 0), &w.memo()).is_err());
 }

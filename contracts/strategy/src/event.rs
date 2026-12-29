@@ -31,6 +31,14 @@ pub struct Deleveraged {
     pub debt_after: i128,
 }
 
+/// The creator named an operator, who may act from this time.
+#[contractevent]
+pub struct OperatorNamed {
+    #[topic]
+    pub operator: Address,
+    pub from: u64,
+}
+
 /// Bought on one market and sold on another, for more than it cost.
 #[contractevent]
 pub struct Arbitraged {

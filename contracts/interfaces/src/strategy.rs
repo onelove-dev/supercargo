@@ -170,7 +170,8 @@ pub struct Feed {
 pub struct Terms {
     pub registry: Address,
     pub creator: Address,
-    /// The key that may rebalance. It can never withdraw.
+    /// The key that may rebalance. It can never withdraw. The creator can name
+    /// another, who takes over a day later.
     pub operator: Address,
     pub protocol: Address,
     /// The protocol's share of profit.
@@ -230,6 +231,31 @@ pub struct Snapshot {
     pub debt: i128,
     pub lent: i128,
     pub ltv_bps: u32,
+}
+
+/// A change of operator.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Handover {
+    pub operator: Address,
+    /// When the new operator takes over.
+    pub from: u64,
+}
+
+/// What protects members from many bad moves. Losses are what trades cost, in
+/// parts per million of the strategy's value at the time.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Safety {
+    /// Counted against an allowance that refills evenly over a day.
+    pub recent_loss_ppm: u32,
+    pub max_recent_loss_ppm: u32,
+    /// Counted for the life of the strategy.
+    pub total_loss_ppm: u32,
+    pub max_total_loss_ppm: u32,
+    /// The operator who takes over next, and when. Zero if nobody does.
+    pub next_operator: Option<Address>,
+    pub takes_over_at: u64,
 }
 
 #[contracttype]
