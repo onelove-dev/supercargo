@@ -78,9 +78,9 @@ A pool's price can be pushed for one transaction, and one oracle can be wrong. S
 
 - [Reflector](https://reflector.network), a price feed from outside Stellar, not older than 30 minutes
 - the exchange it is about to use
-- at least one other exchange pool. It can belong to the same exchange: today the two that agree are both Aquarius pools, with different fees
+- at least one other exchange pool. It can belong to the same exchange, with a different fee
 
-If they do not, the transaction fails. On testnet this matters today: Soroswap's XLM price is far off (41% on 28 December 2026), so no liquidity goes there.
+If they do not, the transaction fails. On testnet this matters: on 29 December 2026 the three pools were 30%, 48% and 166% from the outside price, so no strategy could add liquidity, and none that must hold some could be published. A day earlier the two Aquarius pools agreed with it.
 
 Arbitrage lives off such a difference, so it has a different test. The contract buys on one exchange and sells on the other in one transaction, and reverts unless it ends with at least the profit the agent asked for. The hosted agent uses at most 5% of a strategy, at most once in six hours. Gaps on testnet last because nobody trades there, and returns made from them would mean nothing.
 
@@ -97,8 +97,8 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 - The rules are set at launch: allowed pools and exchanges, most in one pool, most debt, least and most liquidity, largest price difference, shortest time between moves, and fees. No function changes them.
 - The operator can only call `rebalance` and `arbitrage`. No function lets it send money to an address.
 - A rebalance that loses more than a rounding error in value is refused. If it trades, it may also lose up to the allowed price difference on the part it trades.
-- What moves that trade lose is added up. Once the sum reaches 1% of the value, such moves are refused until the allowance refills, which takes a day. At 10% over the life of the strategy they are refused for good. Moves that only lend, and leaving, still work. _New: [not on testnet yet](#what-is-not-finished)._
-- A new operator takes over 24 hours after the creator names one, so members can leave first. The website shows it meanwhile. _New: not on testnet yet._
+- What moves that trade lose is added up. Once the sum reaches 1% of the value, such moves are refused until the allowance refills, which takes a day. At 10% over the life of the strategy they are refused for good. Moves that only lend, and leaving, still work. Strategies published from 29 December 2026 have this, [older ones do not](#what-is-not-finished).
+- A new operator takes over 24 hours after the creator names one, so members can leave first. The website shows it meanwhile. This is new in the same version.
 - An arbitrage that does not end with a profit is refused.
 - Liquidity is valued at the reference price, so nobody can join or leave at a better price by pushing a pool.
 - The creator's first deposit stays in while the strategy is open and other members hold shares. A creator who is the only member can take it out, and the strategy stays open.
@@ -136,7 +136,8 @@ Every strategy is labelled Lower, Medium or Higher risk, with the reasons. The l
 ## What is not finished
 
 - **The rates are not realistic.** Blend, Aquarius, Soroswap and Reflector are the real contracts, but testnet has little activity. Pools pay far more than on mainnet, and prices drift apart. The oracle that Blend's testnet pools use is a mock with a wrong XLM price. Blend sizes loans by it, so the contract uses it for loans too, and when a member leaves a loan that lost money. It is never used to trade. Dollar totals and the MCP spending limit use Reflector, and fall back to the mock only if Reflector has no price.
-- **The loss limits are built and tested, but the strategies on testnet do not have them.** The code of a strategy cannot be changed once it is published. In all of those now on testnet, a dishonest creator can still drain a strategy that trades. The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. Join one only if you trust its creator. Strategies that only lend, or only trade price gaps, are not exposed to this.
+- **Strategies published before 29 December 2026 have no loss limits.** The code of a strategy cannot be changed once it is published, and that includes all those listed above. In one that may hold exchange liquidity, such as Fair Wind, a dishonest creator can still drain the money. The creator can make any key the operator, at once. That key can push a pool's price inside the allowed difference, rebalance, push it back and repeat. Join one only if you trust its creator. The website says on each strategy's page which kind it is. Strategies that only lend, or only trade price gaps, are not exposed to this.
+- **The loss limits have not refused a real trade yet.** Tests with mock exchanges cover them. On testnet we checked that new strategies report them, that a newly named operator cannot act early, and that the change can be called off.
 - **The loss limits make a drain small, not impossible.** With mock exchanges, a strategy of 10,000 XLM and an attack every ten minutes for 16 hours, members kept 34% without the limits and at least 98% with them. What is left:
   - A dishonest operator can still take about 1% a day, up to 2% in the first 24 hours, and about 10% in all.
   - The delay does not help if the creator's own key is the operator from the start. The website says so on the strategy's page.
@@ -168,7 +169,7 @@ pnpm test && pnpm typecheck && pnpm lint
 
 Building the contracts needs rustup and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30 or newer. Rustup installs the pinned Rust version. Older Stellar CLI versions stop with an error. Build before testing because the registry tests deploy the compiled strategy.
 
-The deployed strategy was built from commit `176d203`, before the loss limits, with Rust 1.99.0 and Stellar CLI 30.0.1. The same versions rebuilt it with the same hash on an Apple silicon Mac: `strategyCode` in `packages/sdk/deployments/testnet.json`.
+New strategies use the code from commit `8d2d4e6`, built with Rust 1.99.0 and Stellar CLI 30.0.1 on an Apple silicon Mac. Its hash is `strategyCode` in `packages/sdk/deployments/testnet.json`. Older strategies use the code from commit `176d203`, whose hash is `92c25335…0e63`.
 
 ```bash
 stellar contract build && cargo test
@@ -176,7 +177,7 @@ stellar contract build && cargo test
 
 The contract tests include random histories for strategies that lend and borrow: people join and leave, prices move and interest accrues in any order. After each step nobody may have gained at the cost of others, and in the end everyone must be able to leave. Others play a dishonest operator who tries to drain a strategy, for a day and for two months.
 
-The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk run deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`.
+The MCP tests read from testnet, so they need a connection. `pnpm --filter @supercargo/sdk run deploy` puts your own registry on testnet and updates `packages/sdk/deployments/testnet.json`. After changing the strategy contract, `pnpm --filter @supercargo/sdk run upgrade` makes that registry use the new code for strategies published from then on.
 
 ### Hosting
 
