@@ -1,6 +1,7 @@
 {
   "network": "testnet",
   "registry": "CBC6WQXUU5JXZ3HLDCRPFUUEZSNUTPKYUUOPDT4DRHT4NJXMZNHPQQEY",
-  "strategyCode": "92c253354314ba99884d8397ab0385fb06f3515c6a8dea5efe4a58b81d070e63",
-  "transaction": "7ea89cd92b0c397083d34f54c411d5621256b2af4e98fa8d0c2422e6f39895dc"
+  "strategyCode": "4b5d256aa36737170f0b1524d812fdd46014b172fb7f397c32d15aba13bdd917",
+  "transaction": "7ea89cd92b0c397083d34f54c411d5621256b2af4e98fa8d0c2422e6f39895dc",
+  "upgrade": "f31eb74c946f1a33220247d0239ff9ce4cdc455f69c78c4d616c4a8d48abaa48"
 }
