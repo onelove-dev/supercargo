@@ -9,6 +9,7 @@ import { borrowApr, dollarPrice, flip, fromReading, marketFor, supplyApr } from 
 import { expectedApr, rank, withoutPosition } from "./optimise.ts";
 import { assessRisk } from "./risk.ts";
 import { patiently } from "./rpc.ts";
+import { fromRawSafety, operatorAt } from "./strategies.ts";
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 const LEND = { maxWeightBps: 7_000, maxLtvBps: 0, trading: null };
@@ -246,4 +247,31 @@ test("dollar values use the reference price, not the pools' own oracle", () => {
   near(dollarPrice(market({ basePrice: 0.42, rate: 10 })), 0.1);
   near(dollarPrice(market({ base: USDC.address, quote: "XLM", rate: 0.1 })), 1);
   near(dollarPrice(market({ basePrice: 0.42, rate: 0 })), 0.42);
+});
+
+test("a named operator takes over only when its time has come", () => {
+  const next = { operator: "NEW", from: 1_000n };
+  assert.equal(operatorAt("OLD", undefined, 5_000), "OLD");
+  assert.equal(operatorAt("OLD", next, 999), "OLD");
+  assert.equal(operatorAt("OLD", next, 1_000), "NEW");
+});
+
+test("losses read as fractions, and a change of operator only if there is one", () => {
+  const raw = {
+    recent_loss_ppm: 2_500,
+    max_recent_loss_ppm: 10_000,
+    total_loss_ppm: 40_000,
+    max_total_loss_ppm: 100_000,
+    next_operator: undefined,
+    takes_over_at: 0n,
+  };
+  assert.deepEqual(fromRawSafety(raw), {
+    recentLoss: 0.0025,
+    maxRecentLoss: 0.01,
+    totalLoss: 0.04,
+    maxTotalLoss: 0.1,
+    next: null,
+  });
+  const coming = fromRawSafety({ ...raw, next_operator: "NEW", takes_over_at: 5n });
+  assert.deepEqual(coming.next, { operator: "NEW", from: 5 });
 });

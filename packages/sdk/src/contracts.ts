@@ -71,6 +71,14 @@ export interface RawSnapshot {
   lent: bigint;
   ltv_bps: number;
 }
+export interface RawSafety {
+  recent_loss_ppm: number;
+  max_recent_loss_ppm: number;
+  total_loss_ppm: number;
+  max_total_loss_ppm: number;
+  next_operator: string | undefined;
+  takes_over_at: bigint;
+}
 export interface RawFigures {
   supplied: bigint;
   borrowed: bigint;
@@ -128,6 +136,7 @@ export interface StrategyContract {
   close(): Tx<void>;
   claim(a: { who: string; token: string }): Tx<Result<bigint>>;
   snapshot(): Tx<Result<RawSnapshot>>;
+  safety(): Tx<RawSafety>;
   member(a: { who: string }): Tx<{ shares: bigint; basis: bigint }>;
   owed(a: { who: string; token: string }): Tx<bigint>;
   decision(a: { index: number }): Tx<RawLogEntry | undefined>;

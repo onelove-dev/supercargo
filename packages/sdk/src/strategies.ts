@@ -1,7 +1,7 @@
 import { Address, Contract, scValToNative } from "@stellar/stellar-sdk";
 import { fromUnits } from "./amount.ts";
 import { venueName } from "./config.ts";
-import { fromRawPlan, registryContract, strategyContract } from "./contracts.ts";
+import { fromRawPlan, type RawSafety, registryContract, strategyContract } from "./contracts.ts";
 import { decodeEvidence, type Evidence, type Replay, replay } from "./decision.ts";
 import { dollarPrice, fromReading, type Market, marketFor, observe } from "./market.ts";
 import { expectedApr, type Limits, type Plan, type Position, withoutPosition } from "./optimise.ts";
@@ -54,6 +54,18 @@ export interface Strategy {
   apr: number | null;
   risk: Risk | null;
   history: Checkpoint[];
+}
+
+/** What protects members from many bad moves. Losses are fractions of the value. */
+export interface Safety {
+  /** What trades cost lately. The allowance refills evenly over a day. */
+  recentLoss: number;
+  maxRecentLoss: number;
+  /** The same since launch. It never refills. */
+  totalLoss: number;
+  maxTotalLoss: number;
+  /** Another operator that is about to take over, and when. */
+  next: { operator: string; from: number } | null;
 }
 
 export interface LoggedDecision {
@@ -118,12 +130,49 @@ export async function listOperatedBy(operator: string): Promise<string[]> {
       );
       const [terms, state] = [stored.get("Terms"), stored.get("State")];
       if (!terms || !state) continue;
-      if (scValToNative(terms).operator === operator && scValToNative(state).open) {
+      const next = stored.get("Handover");
+      const runs = operatorAt(
+        scValToNative(terms).operator,
+        next && scValToNative(next),
+        Date.now() / 1000,
+      );
+      if (runs === operator && scValToNative(state).open) {
         mine.add(Address.fromScAddress(contract).toString());
       }
     }
   }
   return ids.filter((id) => mine.has(id));
+}
+
+/** Who may act, given the stored operator and the one named to follow, if any. */
+export function operatorAt(
+  operator: string,
+  next: { operator: string; from: bigint } | undefined,
+  now: number,
+): string {
+  return next && now >= Number(next.from) ? next.operator : operator;
+}
+
+export function fromRawSafety(raw: RawSafety): Safety {
+  return {
+    recentLoss: raw.recent_loss_ppm / 1e6,
+    maxRecentLoss: raw.max_recent_loss_ppm / 1e6,
+    totalLoss: raw.total_loss_ppm / 1e6,
+    maxTotalLoss: raw.max_total_loss_ppm / 1e6,
+    next: raw.next_operator
+      ? { operator: raw.next_operator, from: Number(raw.takes_over_at) }
+      : null,
+  };
+}
+
+/** `null` for a strategy from before these limits existed, which has none. */
+export async function getSafety(id: string): Promise<Safety | null> {
+  try {
+    return fromRawSafety((await strategyContract(id).safety()).result);
+  } catch (error) {
+    if (/WasmVm, MissingValue/.test((error as Error).message)) return null;
+    throw error;
+  }
 }
 
 /** Whether our registry deployed this contract. */
