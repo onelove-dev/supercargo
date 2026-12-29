@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 const ASK = [
   "Which strategy has the best record, and what could go wrong with it?",
   "Put 20 USDC from my account into the one that never borrows.",
-  "Check the last three decisions of Northbound Dollars. Do they hold up?",
+  "Check the last two decisions of Second Mate. Do they hold up?",
   "Build a strategy for 50 USDC that lends most of it and earns trading fees with the rest.",
 ];
 
