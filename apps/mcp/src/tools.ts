@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
+  AGENT,
   assetInfo,
   borrowApr,
   buildExit,
@@ -13,6 +14,7 @@ import {
   getDecision,
   getDecisions,
   getHolding,
+  getSafety,
   getStrategy,
   isStrategy,
   limitsOf,
@@ -223,7 +225,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     true,
     async ({ strategy }) => {
       const s = await find(strategy);
-      const decisions = await getDecisions(s, 5);
+      const [decisions, safety] = await Promise.all([getDecisions(s, 5), getSafety(s.id)]);
       return {
         ...summary(s, siteUrl),
         limits: {
@@ -242,6 +244,18 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
         debtAsset: s.quote && assetInfo(s.quote).symbol,
         creator: s.creator,
         operator: s.operator,
+        operatedBySupercargo: s.operator === AGENT,
+        // Without these limits, many bad trades by the operator can add up.
+        lossLimits: safety
+          ? {
+              refillsOverADay: `${safety.maxRecentLoss * 100}%`,
+              forLife: `${safety.maxTotalLoss * 100}%`,
+              lostSoFar: `${(safety.totalLoss * 100).toFixed(2)}%`,
+            }
+          : "none: an older version of the contract",
+        nextOperator: safety?.next
+          ? { account: safety.next.operator, takesOver: time(safety.next.from) }
+          : null,
         decisions: decisions.map((d) => ({
           index: d.index,
           time: time(d.time),
