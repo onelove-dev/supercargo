@@ -13,6 +13,7 @@ import {
   fromUnits,
   getDecision,
   getDecisions,
+  getFunds,
   getHolding,
   getSafety,
   getStrategy,
@@ -105,6 +106,14 @@ function summary(s: Strategy, siteUrl: string) {
   };
 }
 
+/** Who pays for a transaction, and what it takes from them besides fees. */
+interface Payment {
+  who: string;
+  own: Signer | undefined;
+  asset: string;
+  amount?: bigint;
+}
+
 /** Register every Supercargo tool. Used by the hosted and the local server. */
 export function registerTools(server: McpServer, options: ToolOptions): void {
   const { siteUrl, signer, maxSpend = 20 } = options;
@@ -155,18 +164,50 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     }
   };
 
+  /**
+   * Say what is missing before the contract is asked. It would refuse too, but
+   * with an error of the token that reads like one of the strategy.
+   */
+  const checkFunds = async ({ who, asset, amount = 0n }: Payment, url: string, fee = 0n) => {
+    const funds = await getFunds(who);
+    if (!funds) {
+      throw new Error(
+        `The account ${who} has no funds: it does not exist on testnet yet. Friendbot gives test XLM for free: https://friendbot.stellar.org/?addr=${who}`,
+      );
+    }
+    if (asset === USDC.address) {
+      const swap = `Connect the account at ${url} to swap test XLM for test USDC, or join a strategy that takes XLM.`;
+      if (funds.usdc === null) {
+        throw new Error(`The account ${who} has no USDC, and is not set up to hold it. ${swap}`);
+      }
+      if (funds.usdc < amount) {
+        throw new Error(
+          `The account ${who} has ${fromUnits(funds.usdc)} USDC, and this needs ${fromUnits(amount)}. ${swap}`,
+        );
+      }
+    }
+    const xlm = fee + (asset === XLM.address ? amount : 0n);
+    if (funds.xlm < xlm) {
+      const fees = fee > 0n ? `, of which up to ${fromUnits(fee)} for network fees` : "";
+      throw new Error(
+        `The account ${who} can spend ${fromUnits(funds.xlm)} XLM, and this needs ${fromUnits(xlm)}${fees}. Use a smaller amount, or send it more XLM.`,
+      );
+    }
+  };
+
   const outcome = async (
     tx: Parameters<typeof send>[0],
-    own: Signer | undefined,
+    payment: Payment,
     does: string,
     url: string,
   ) => {
-    if (own) {
+    tx.result.unwrap();
+    await checkFunds(payment, url, BigInt(tx.built?.fee ?? 0));
+    if (payment.own) {
       const { hash, result } = await send(tx);
       const value = typeof result === "string" ? { strategy: result } : {};
       return { done: does, ...value, transaction: explorerUrl("tx", hash) };
     }
-    tx.result.unwrap();
     return {
       willDo: does,
       next: `Not sent yet. Sign this within 5 minutes and pass it to submit_transaction, or do it in a browser: ${url}`,
@@ -385,11 +426,14 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
         minDeposit: 1,
         cooldown: 600,
       };
+      const url = `${siteUrl}/app/new`;
+      const payment = { who, own, asset: asset.address, amount: toUnits(input.amount) };
+      await checkFunds(payment, url);
       const operator = input.operator ?? who;
       const { decision } = await draft(input);
       const tx = await buildPublish(who, operator, terms, decision, input.amount, own);
       const does = `Publish "${input.name}" with a first deposit of ${input.amount} ${asset.symbol}`;
-      return outcome(tx, own, does, `${siteUrl}/app/new`);
+      return outcome(tx, payment, does, url);
     },
   );
 
@@ -402,9 +446,12 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       const { who, own } = actor(account);
       const s = await find(strategy);
       await checkSpend(amount, s.asset, own);
-      const tx = await buildJoin(s, who, toUnits(amount), own);
       const url = `${siteUrl}/app/strategy/${s.id}`;
-      return outcome(tx, own, `Deposit ${amount} ${symbolOf(s)} into "${s.name}"`, url);
+      const payment = { who, own, asset: s.asset, amount: toUnits(amount) };
+      await checkFunds(payment, url);
+      const tx = await buildJoin(s, who, payment.amount, own);
+      const does = `Deposit ${amount} ${symbolOf(s)} into "${s.name}"`;
+      return outcome(tx, payment, does, url);
     },
   );
 
@@ -426,7 +473,8 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       if (shares === 0n) throw new Error("This account has nothing in the strategy.");
       const tx = await buildExit(s, who, shares, own);
       const url = `${siteUrl}/app/strategy/${s.id}`;
-      return outcome(tx, own, `Take ${fromUnits(shares)} shares out of "${s.name}"`, url);
+      const does = `Take ${fromUnits(shares)} shares out of "${s.name}"`;
+      return outcome(tx, { who, own, asset: s.asset }, does, url);
     },
   );
 
