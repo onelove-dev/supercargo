@@ -17,13 +17,13 @@ export function RiskLabel({ risk }: { risk: Risk | null }) {
   );
 }
 
-export function RiskReasons({ risk }: { risk: Risk | null }) {
+export function RiskReasons({ risk, more = [] }: { risk: Risk | null; more?: string[] }) {
   if (!risk) return <p className="text-soft">The risk cannot be worked out right now.</p>;
   return (
     <>
       <RiskLabel risk={risk} />
       <ul className="mt-4 grid max-w-[68ch] list-disc gap-2 pl-5">
-        {risk.reasons.map((reason) => (
+        {[...risk.reasons, ...more].map((reason) => (
           <li key={reason}>{reason}</li>
         ))}
         <li>Any lending pool can fail, and these contracts have not been audited.</li>

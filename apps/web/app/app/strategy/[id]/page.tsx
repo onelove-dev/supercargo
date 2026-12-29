@@ -10,7 +10,7 @@ import { PriceChart } from "@/components/price-chart";
 import { RiskReasons } from "@/components/risk";
 import { Trade } from "@/components/trade";
 import { loadStrategy } from "@/lib/data";
-import { describe, symbolOf } from "@/lib/describe";
+import { dangers, describe, symbolOf } from "@/lib/describe";
 import { ago, amount, percent, shorten, signed } from "@/lib/format";
 
 export const revalidate = 20;
@@ -50,11 +50,14 @@ const minutes = (seconds: number) => {
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
 };
 
+const moment = (seconds: number) =>
+  `${new Date(seconds * 1000).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "UTC" })} UTC`;
+
 export default async function StrategyPage({ params }: Props) {
   const page = await loadStrategy((await params).id);
   if (page === undefined) notFound();
   if (page === null) return <Unreachable />;
-  const { strategy: s, decisions, trades } = page;
+  const { strategy: s, decisions, trades, safety } = page;
   const figures = [
     ["Yearly rate now, after fees", percent(s.apr)],
     ["One share since launch", signed(s.sharePrice - 1)],
@@ -62,6 +65,17 @@ export default async function StrategyPage({ params }: Props) {
     ["Members", String(s.members)],
   ];
   const { trading } = s.limits;
+  // Only money that goes into exchange liquidity can be traded at a loss.
+  const lossRule: [string, ReactNode][] = trading?.maxLiquidityBps
+    ? [
+        [
+          "Most that moves can lose",
+          safety
+            ? `${percent(safety.maxRecentLoss, 0)}, refilling over a day, and ${percent(safety.maxTotalLoss, 0)} in all`
+            : "No limit on the total",
+        ],
+      ]
+    : [];
   const rules: [string, ReactNode][] = [
     ["Lending pools it may use", s.venues.map(venueName).join(" and ")],
     ["Most in one pool", `${s.limits.maxWeightBps / 100}%`],
@@ -80,6 +94,7 @@ export default async function StrategyPage({ params }: Props) {
           ],
           ["Price gaps", trading.arbitrage ? "Only when it ends with a profit" : "Not traded"],
           ["Furthest from the outside price", `${trading.maxGapBps / 100}%`],
+          ...lossRule,
         ] satisfies [string, ReactNode][])
       : []),
     ["Shortest time between moves", minutes(s.cooldown)],
@@ -102,6 +117,7 @@ export default async function StrategyPage({ params }: Props) {
       </a>,
     ],
   ];
+  const handover = safety ? ", who takes over a day later" : " at once";
   return (
     <div className="grid grid-cols-1 items-start gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1fr)_360px]">
       <div className="min-w-0 lg:col-start-1">
@@ -117,6 +133,13 @@ export default async function StrategyPage({ params }: Props) {
           ))}
         </dl>
         <TestnetNote className="mt-5" />
+        {safety?.next && (
+          <p className="mt-5 rounded-lg bg-[#fff3cc] p-4">
+            <b className="font-semibold">Someone else takes over on {moment(safety.next.from)}.</b>{" "}
+            The creator chose another key, <Account id={safety.next.operator} />, to run this
+            strategy. If you do not trust it, leave before then.
+          </p>
+        )}
       </div>
       <aside className="min-w-0 lg:sticky lg:top-[92px] lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <Trade strategy={s} />
@@ -126,7 +149,7 @@ export default async function StrategyPage({ params }: Props) {
           <Allocation strategy={s} />
         </Section>
         <Section title="What could go wrong">
-          <RiskReasons risk={s.risk} />
+          <RiskReasons risk={s.risk} more={dangers(s, safety)} />
         </Section>
         <Section title="Growth of one share">
           <PriceChart history={s.history} />
@@ -183,8 +206,8 @@ export default async function StrategyPage({ params }: Props) {
           </dl>
           <p className="mt-4 text-[15px] text-soft">
             The agent can use these pools{trading ? " and exchanges" : ""} and nothing else. It has
-            no way to withdraw. The creator can hand the agent’s job to another key, or close the
-            strategy to new deposits. Withdrawals depend on funds available in the pools.
+            no way to withdraw. The creator can hand the agent’s job to another key{handover}, or
+            close the strategy to new deposits. Withdrawals depend on funds available in the pools.
           </p>
         </Section>
       </div>

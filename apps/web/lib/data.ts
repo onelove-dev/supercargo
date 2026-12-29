@@ -1,5 +1,6 @@
 import {
   getDecisions,
+  getSafety,
   getStrategy,
   getTrades,
   isStrategy,
@@ -9,6 +10,7 @@ import {
   observe,
   observeMainnet,
   REGISTRY,
+  type Safety,
   type Strategy,
   type Trade,
 } from "@supercargo/sdk";
@@ -42,6 +44,8 @@ export interface StrategyPage {
   strategy: Strategy;
   decisions: LoggedDecision[];
   trades: Trade[];
+  /** `null` for a strategy from before the loss limits. */
+  safety: Safety | null;
 }
 
 /** `undefined` if there is no such strategy, `null` if the ledger is unreachable. */
@@ -52,11 +56,12 @@ export async function loadStrategy(id: string): Promise<StrategyPage | null | un
   if (!known) return undefined;
   const read = async () => {
     const strategy = await getStrategy(id);
-    const [decisions, trades] = await Promise.all([
+    const [decisions, trades, safety] = await Promise.all([
       getDecisions(strategy),
       strategy.trades > 0 ? getTrades(strategy) : [],
+      getSafety(id),
     ]);
-    return { strategy, decisions, trades };
+    return { strategy, decisions, trades, safety };
   };
   return attempt(unstable_cache(read, ["strategy", REGISTRY, id], recent));
 }

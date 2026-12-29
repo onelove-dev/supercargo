@@ -384,7 +384,8 @@ export function Trade({ strategy: initial }: { strategy: Strategy }) {
       </div>
       {strategy.operator !== AGENT && (
         <p className="border-t border-line px-5 py-3 text-[14px] text-soft">
-          This strategy is run by its creator’s own agent, not by Supercargo’s.
+          This strategy is run by a key its creator chose, not by Supercargo’s agent. Join only if
+          you trust them.
         </p>
       )}
     </section>
