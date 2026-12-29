@@ -302,7 +302,7 @@ function Picks({ strategies }: { strategies: Strategy[] }) {
 const QUESTIONS = [
   [
     "Can I lose money?",
-    "Yes. Lending pools can fail. Money that earns trading fees is half in another coin, so it loses when that coin falls. A loan can cost more than it earns. The rules limit each move, not the total loss, and a dishonest creator could use many moves to drain a strategy that trades. A strategy that only lends carries less of it.",
+    "Yes. Lending pools can fail. Money that earns trading fees is half in another coin, so it loses when that coin falls. A loan can cost more than it earns. Bad trades can lose money too. New strategies stop them at a loss of 1%, which refills over a day, and for good at 10%. Older ones have no such limit, so a dishonest creator could drain one that trades. Each strategy’s page says which kind it is. A strategy that only lends carries less of it.",
   ],
   [
     "Do I need to know how to code or trade?",
