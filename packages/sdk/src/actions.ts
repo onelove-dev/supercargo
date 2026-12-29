@@ -16,7 +16,7 @@ import { type AssetInfo, EXCHANGES, NETWORK, otherAsset, USDC, VENUES } from "./
 import { registryContract, type Signer, strategyContract, toRawPlan } from "./contracts.ts";
 import { type Decision, encodeEvidence } from "./decision.ts";
 import type { Limits } from "./optimise.ts";
-import { address, server, view } from "./rpc.ts";
+import { address, patiently, server, view } from "./rpc.ts";
 import type { Strategy } from "./strategies.ts";
 
 export interface Terms {
@@ -245,14 +245,60 @@ export function buildTrustline(account: Account, asset: AssetInfo) {
 
 export async function hasTrustline(who: string, asset: AssetInfo): Promise<boolean> {
   if (!asset.issuer) return true;
-  const key = xdr.LedgerKey.trustline(
+  const { entries } = await server.getLedgerEntries(trustlineKey(who, asset));
+  return entries.length > 0;
+}
+
+function trustlineKey(who: string, asset: AssetInfo): xdr.LedgerKey {
+  return xdr.LedgerKey.trustline(
     new xdr.LedgerKeyTrustLine({
       accountId: Keypair.fromPublicKey(who).xdrAccountId(),
       asset: new Asset(asset.symbol, asset.issuer).toTrustLineXdrObject(),
     }),
   );
-  const { entries } = await server.getLedgerEntries(key);
-  return entries.length > 0;
+}
+
+/** What an account can spend now, in the smallest unit. */
+export interface Funds {
+  /** Less what the ledger makes every account keep. */
+  xlm: bigint;
+  /** `null` if the account is not set up to hold it. */
+  usdc: bigint | null;
+}
+
+/** 0.5 XLM. An account keeps two of these, and one more for each thing it holds. */
+const RESERVE = 5_000_000n;
+
+/** `null` if the account does not exist yet: nobody has sent it any XLM. */
+export async function getFunds(who: string): Promise<Funds | null> {
+  const accountId = Keypair.fromPublicKey(who).xdrAccountId();
+  const keys = [
+    xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId })),
+    trustlineKey(who, USDC),
+  ];
+  const { entries } = await patiently(() => server.getLedgerEntries(...keys));
+  let xlm: bigint | null = null;
+  let usdc: bigint | null = null;
+  for (const { val } of entries) {
+    if (val.type === "account") xlm = spendableXlm(val.account);
+    if (val.type === "trustline") {
+      const { balance, ext } = val.trustLine;
+      usdc = balance - (ext.type === "v1" ? ext.v1.liabilities.selling : 0n);
+    }
+  }
+  return xlm === null ? null : { xlm, usdc };
+}
+
+function spendableXlm({ balance, numSubEntries, ext }: xdr.AccountEntry): bigint {
+  let reserves = 2 + numSubEntries;
+  let selling = 0n;
+  if (ext.type === "v1") {
+    selling = ext.v1.liabilities.selling;
+    const more = ext.v1.ext;
+    if (more.type === "v2") reserves += more.v2.numSponsoring - more.v2.numSponsored;
+  }
+  const free = balance - selling - BigInt(reserves) * RESERVE;
+  return free > 0n ? free : 0n;
 }
 
 export async function ensureTrustline(signer: Signer, asset: AssetInfo): Promise<void> {
