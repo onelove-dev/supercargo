@@ -6,13 +6,28 @@ export const symbolOf = (s: Pick<Strategy, "asset">) => assetInfo(s.asset).symbo
 export const dollarsFirst = (a: Strategy, b: Strategy) =>
   Number(b.asset === USDC.address) - Number(a.asset === USDC.address);
 
+/** Names used by our demo command and by reviewers trying things out. */
+const TEST_RUNS = ["Demo Carry", "Judge Test", "Judge Reef"];
+export const isTestRun = (s: Pick<Strategy, "name">) => TEST_RUNS.includes(s.name);
+
+/** How much of a strategy's growth came from price gaps, which are rarely real ones here. */
+export function fromGaps(
+  s: Pick<Strategy, "trades" | "tradeProfit" | "sharePrice" | "value">,
+): "mostly" | "partly" | null {
+  if (s.trades === 0) return null;
+  const grown = s.value * (1 - 1 / Math.max(s.sharePrice, 1));
+  return s.tradeProfit >= grown / 2 ? "mostly" : "partly";
+}
+
 /** What a strategy does, in a few words. */
 export function describe(s: Pick<Strategy, "asset" | "limits">): string {
   const other = otherAsset(s.asset).symbol;
   const { maxLtvBps, trading } = s.limits;
   const also = [
     maxLtvBps > 0 && `may borrow some ${other}`,
-    trading && trading.maxLiquidityBps > 0 && "earns trading fees",
+    trading &&
+      trading.maxLiquidityBps > 0 &&
+      `${trading.minLiquidityBps > 0 ? "earns" : "may earn"} trading fees`,
     trading?.arbitrage && "trades price gaps",
   ].filter(Boolean);
   const lends = `Lends ${symbolOf(s)}`;

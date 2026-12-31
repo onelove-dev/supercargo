@@ -10,7 +10,7 @@ import { PriceChart } from "@/components/price-chart";
 import { RiskReasons } from "@/components/risk";
 import { Trade } from "@/components/trade";
 import { loadStrategy } from "@/lib/data";
-import { dangers, describe, symbolOf } from "@/lib/describe";
+import { dangers, describe, fromGaps, symbolOf } from "@/lib/describe";
 import { ago, amount, percent, shorten, signed } from "@/lib/format";
 
 export const revalidate = 20;
@@ -64,6 +64,7 @@ export default async function StrategyPage({ params }: Props) {
     ["Holds", `${amount(s.value, 0)} ${symbolOf(s)}`],
     ["Members", String(s.members)],
   ];
+  const gaps = fromGaps(s);
   const { trading } = s.limits;
   // Only money that goes into exchange liquidity can be traded at a loss.
   const lossRule: [string, ReactNode][] = trading?.maxLiquidityBps
@@ -78,7 +79,7 @@ export default async function StrategyPage({ params }: Props) {
     : [];
   const rules: [string, ReactNode][] = [
     ["Lending pools it may use", s.venues.map(venueName).join(" and ")],
-    ["Most in one pool", `${s.limits.maxWeightBps / 100}%`],
+    ["Most in one pool", `${s.limits.maxWeightBps / 100}% each time a plan is set`],
     [
       "Most it may borrow",
       s.limits.maxLtvBps > 0 ? `${s.limits.maxLtvBps / 100}% of its collateral` : "Nothing",
@@ -132,6 +133,18 @@ export default async function StrategyPage({ params }: Props) {
             </div>
           ))}
         </dl>
+        {gaps && (
+          <p className="mt-5 rounded-lg bg-wash p-4">
+            <b className="font-semibold">
+              Do not expect that growth again. It came {gaps} from price gaps:
+            </b>{" "}
+            {amount(s.tradeProfit)} {symbolOf(s)} in {s.trades}{" "}
+            {s.trades === 1 ? "trade" : "trades"}, before fees. Such gaps last on the test network
+            because hardly anyone trades there. The yearly rate counts lending
+            {s.limits.maxLtvBps > 0 ? ", loans" : ""}
+            {trading?.maxLiquidityBps ? " and trading fees" : ""} only.
+          </p>
+        )}
         <TestnetNote className="mt-5" />
         {safety?.next && (
           <p className="mt-5 rounded-lg bg-[#fff3cc] p-4">
@@ -167,7 +180,8 @@ export default async function StrategyPage({ params }: Props) {
                   <b className="tabular-nums">
                     {amount(s.tradeProfit)} {symbolOf(s)}
                   </b>
-                  . On the test network prices drift much further apart than real ones do.
+                  . The profit goes into one lending pool, so that pool can hold more than its share
+                  for a while. Then the agent spreads the money out again.
                 </p>
                 <ul>
                   {trades.slice(0, 5).map((t) => (

@@ -9,7 +9,7 @@ import { Mainnet } from "@/components/mainnet";
 import { Prices } from "@/components/prices";
 import { RiskLabel } from "@/components/risk";
 import { loadMainnet, loadMarket, loadStrategies } from "@/lib/data";
-import { describe, dollarsFirst, symbolOf } from "@/lib/describe";
+import { describe, dollarsFirst, isTestRun, symbolOf } from "@/lib/describe";
 import { amount, percent } from "@/lib/format";
 
 export const revalidate = 60;
@@ -104,7 +104,7 @@ function Orders() {
     "Withdraw your money to an account",
     "Move into an exchange whose price nothing else confirms",
     "Change the rules or the fees after you join",
-    "Block a withdrawal",
+    "Refuse when you ask to leave",
   ];
   const item = "flex gap-3 border-t border-white/20 py-3.5";
   const mark = (path: string, color: string) => (
@@ -121,7 +121,8 @@ function Orders() {
         <p className="mt-5 max-w-[58ch] text-[18px] text-white/85">
           Each strategy is a contract on Stellar with its rules built in. It refuses any move
           outside them. A bad or dishonest agent can still lose money inside the rules, above all in
-          strategies that trade, so join creators you trust.
+          strategies that trade, so join creators you trust. And it chooses the pools: if one has
+          lent out nearly everything, you wait for your money until some is paid back.
         </p>
         <div className="mt-12 grid gap-x-16 gap-y-10 md:grid-cols-2">
           <div>
@@ -336,7 +337,9 @@ export default async function Home() {
     loadMainnet(),
     loadMarket(),
   ]);
-  const open = (strategies?.filter((s) => s.open) ?? []).sort(dollarsFirst).slice(0, 3);
+  const open = (strategies?.filter((s) => s.open && !isTestRun(s)) ?? [])
+    .sort(dollarsFirst)
+    .slice(0, 3);
   const featured = open[0];
   const decision: LoggedDecision | null = featured
     ? await getDecision(featured, featured.decisions - 1).catch(() => null)
