@@ -14,7 +14,7 @@ const ASK = [
   "Which strategy has the best record, and what could go wrong with it?",
   "Put 20 USDC from my account into the one that never borrows.",
   "Check the last two decisions of Second Mate. Do they hold up?",
-  "Build a strategy for 50 USDC that lends most of it and earns trading fees with the rest.",
+  "Build a strategy for 50 USDC that lends for now, and may earn trading fees once prices agree.",
 ];
 
 const TOOLS = [

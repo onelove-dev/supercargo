@@ -12,6 +12,7 @@ import {
   marketFor,
   observe,
   otherAsset,
+  pricesDisputed,
   type Recipe,
   STYLES,
   type Style,
@@ -108,6 +109,7 @@ export function Publish({ market: live }: { market: Market }) {
       return null;
     }
   }, [market, limits, deposit]);
+  const disputed = pricesDisputed(market, limits);
   const net = draft
     ? afterFees(draft.evidence.apr, {
         creatorFeeBps: fee * 100,
@@ -430,12 +432,38 @@ export function Publish({ market: live }: { market: Market }) {
                 Price gaps come on top. Nobody can say how often, so they are not in the rate.
               </p>
             )}
+            {disputed && (
+              <p className="mt-3 text-[15px]">
+                It only lends for now, because exchange prices are too far from the outside price.
+                The agent can start earning trading fees once they agree.
+              </p>
+            )}
             <p className="mt-4 text-[14px] text-soft">
               Worked out from live rates and prices. Trading fees are an estimate. It is worked out
               again when you publish.
             </p>
             <TestnetNote className="mt-4 border-t border-line pt-4" />
           </>
+        ) : disputed ? (
+          <div className="mt-4 grid gap-4">
+            <p>
+              <b className="font-semibold">This cannot be published right now.</b> It must keep at
+              least {least}% in exchange pools, but their prices are too far from the outside price,
+              so the contract would refuse. That happens on the test network, where few people
+              trade.
+            </p>
+            <p className="text-soft">
+              You can let it lend for now. The agent may still put up to {most}% in exchange pools
+              later, once prices agree.
+            </p>
+            <button
+              type="button"
+              className="button min-h-12"
+              onClick={() => change({ minLiquidityPercent: 0 })}
+            >
+              Lend for now
+            </button>
+          </div>
         ) : (
           <p className="mt-4 text-soft">
             No plan fits these rules right now. Ask for less in exchange pools, or allow more in one
