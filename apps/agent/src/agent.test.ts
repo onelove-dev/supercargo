@@ -14,7 +14,7 @@ import {
 } from "@supercargo/sdk";
 import { advise, shortlist } from "./advisor.ts";
 import { draft } from "./builder.ts";
-import { chance, hurdle, inTurn, review } from "./steward.ts";
+import { chance, hurdle, inTurn, overCap, review } from "./steward.ts";
 
 const plan = (ltvBps: number, apr: number): Candidate => ({
   plan: {
@@ -244,6 +244,25 @@ test("the builder can answer without a recipe", async () => {
   answer({ reply: "Which coin do you hold?", recipe: null });
   const said = await draft([{ role: "user", content: "Hello" }], market());
   assert.deepEqual(said, { reply: "Which coin do you hold?", recipe: null });
+});
+
+test("a pool that grew over its limit is put back to plan, without asking the model", async () => {
+  answer({ candidate: 1, note: "Not needed." });
+  // The plan says 70/30, but profit from price gaps all went into the first pool.
+  const grown = { ...strategy([7_000, 3_000]), supplied: [97, 3] };
+  const back = await review(grown, market(), 10_000, async () => true);
+  assert.equal(back.action, "rebalance");
+  assert.deepEqual(back.decision?.plan, grown.plan);
+  assert.match(back.decision?.note ?? "", /held 97% of the money, and the rules allow 70%/);
+  assert.ok(new TextEncoder().encode(back.decision?.note).length <= 600);
+  assert.equal(back.decision?.evidence.by, "optimiser");
+  assert.equal(calls.length, 0);
+
+  const paused = { ...grown, lastRebalance: 10_000 };
+  assert.equal((await review(paused, market(), 10_000, async () => true)).action, "wait");
+  assert.equal((await review(grown, market(), 10_000, async () => false)).action, "wait");
+  // Interest alone moves the shares a little. That is not worth a transaction.
+  assert.equal(overCap({ ...grown, supplied: [71, 29] }), null);
 });
 
 test("moving into liquidity has to earn back what trading costs", () => {

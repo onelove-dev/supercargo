@@ -6,6 +6,7 @@ import {
   type Decision,
   decide,
   expectedApr,
+  explain,
   explorerUrl,
   findArbitrage,
   fromUnits,
@@ -46,6 +47,13 @@ const ARBITRAGE_EVERY = 6 * 3_600;
 const ARBITRAGE_SHARE = 0.05;
 const MIN_ARBITRAGE_GAIN = 0.005;
 
+/**
+ * Profit from price gaps goes back into one pool, and the contract checks the
+ * most a pool may hold only when a plan is set. Past the limit by this much, the
+ * agent sets the same plan again, which spreads the money out.
+ */
+const DRIFT = 0.02;
+
 /** Seconds between points in the track record. The contract keeps one per half hour. */
 const CHECKPOINT_EVERY = 1_800;
 
@@ -71,6 +79,12 @@ function traded(from: Plan, to: Plan): number {
 /** What a new plan must earn over the current one, per year. */
 export function hurdle(from: Plan, to: Plan): number {
   return MIN_GAIN + (traded(from, to) * TRADING_COST) / PAYBACK_YEARS;
+}
+
+/** The largest share in one pool, if that is clearly over what the rules allow. */
+export function overCap(s: Pick<Strategy, "supplied" | "value" | "limits">): number | null {
+  const share = s.value > 0 ? Math.max(...s.supplied) / s.value : 0;
+  return share > s.limits.maxWeightBps / 10_000 + DRIFT ? share : null;
 }
 
 /** Whether the contract would accept this now, for example within its loss limits. */
@@ -115,6 +129,15 @@ export async function review(
       better = better.filter((c) => traded(plan, c.plan) === 0);
       if (better.length === 0) action = "wait";
     }
+  }
+  // No better plan, but the money no longer follows the current one.
+  const share = overCap(strategy);
+  const same = ranking.find((c) => samePlan(c.plan, plan));
+  if (action === "hold" && share !== null && same) {
+    const note = `One pool held ${Math.round(share * 100)}% of the money, and the rules allow ${limits.maxWeightBps / 100}%. Profit from price gaps had gone into it. This spreads it out again. ${explain(market, same)}`;
+    const decision = decide(market, limits, value, { plan: same.plan, note });
+    const can = !cooling && (await allows(strategy, decision));
+    return { strategy, decision, now: current, next: same.apr, action: can ? "rebalance" : "wait" };
   }
   // Asking the model costs money, so do it only when its answer will be used.
   const pick =
