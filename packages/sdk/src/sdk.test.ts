@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { fromUnits, toUnits } from "./amount.ts";
 import { findArbitrage, roundTrip } from "./arbitrage.ts";
 import { USDC } from "./config.ts";
-import { decide, decodeEvidence, encodeEvidence, replay } from "./decision.ts";
+import { decide, decodeEvidence, encodeEvidence, pricesDisputed, replay } from "./decision.ts";
 import { market, reserve } from "./fixtures.ts";
 import { borrowApr, dollarPrice, flip, fromReading, marketFor, supplyApr } from "./market.ts";
 import { expectedApr, rank, withoutPosition } from "./optimise.ts";
@@ -225,6 +225,14 @@ test("no liquidity goes to an exchange with a disputed price", () => {
   assert.ok(rank(seen, MIXED, 10).every(({ plan }) => plan.liquidityBps[2] === 0));
   // One pool alone cannot vouch for a price.
   assert.equal(rank(trading(exchange("X", 25_000, 10_000), off), MIXED, 10).length, 0);
+});
+
+test("with disputed prices, the error says why and what to do instead", () => {
+  const far = trading(exchange("X", 75_000, 10_000), exchange("Y", 95_000, 10_000));
+  assert.throws(() => decide(far, MIXED, 10), /at least 30%. Set the least liquidity to 0%/);
+  const relaxed = { ...MIXED, trading: { ...MIXED.trading, minLiquidityBps: 0 } };
+  assert.ok(pricesDisputed(far, relaxed));
+  assert.ok(decide(far, relaxed, 10).plan.liquidityBps.every((w) => w === 0));
 });
 
 test("arbitrage finds the most profitable size", () => {

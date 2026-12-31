@@ -1,5 +1,5 @@
 import { assetInfo } from "./config.ts";
-import { borrowApr, type Market, type Reserve, supplyApr } from "./market.ts";
+import { borrowApr, canTrade, type Market, type Reserve, supplyApr } from "./market.ts";
 import { type Candidate, type Limits, type Plan, rank, samePlan } from "./optimise.ts";
 
 /**
@@ -68,6 +68,20 @@ export function explain(market: Market, { plan, apr }: Candidate): string {
   return parts.join(" ");
 }
 
+/** Whether prices are too far apart for these limits to put anything on an exchange. */
+export function pricesDisputed(market: Market, { trading }: Limits): boolean {
+  if (!trading || trading.maxLiquidityBps === 0) return false;
+  return !market.exchanges.some((_, i) => canTrade(market, i, trading.maxGapBps));
+}
+
+/** Why `rank` found nothing, in words for the person who chose the limits. */
+function whyNoPlan(market: Market, limits: Limits): string {
+  const least = limits.trading?.minLiquidityBps ?? 0;
+  return least > 0 && pricesDisputed(market, limits)
+    ? `Exchange prices are too far from the outside price right now, so no strategy may add liquidity, and these rules need at least ${least / 100}%. Set the least liquidity to 0% to lend for now. The agent can add liquidity once prices agree.`
+    : "No plan fits these limits in the current market";
+}
+
 /** `market` must face the strategy: its asset as the base. See `marketFor`. */
 export function decide(
   market: Market,
@@ -77,7 +91,7 @@ export function decide(
 ): Decision {
   const ranking = rank(market, limits, amount);
   const best = ranking[0];
-  if (!best) throw new Error("No plan fits these limits in the current market");
+  if (!best) throw new Error(whyNoPlan(market, limits));
   const chosen = pick ? ranking.find((c) => samePlan(c.plan, pick.plan)) : best;
   if (!chosen) throw new Error("The picked plan is not allowed by the limits");
   return {
