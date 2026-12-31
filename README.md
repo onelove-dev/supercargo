@@ -17,11 +17,21 @@ On old merchant ships, the supercargo was the officer who travelled with the own
 
 It runs on Stellar testnet. The contracts are not audited. Do not use them with real money.
 
+## Who it is for
+
+- **People who have an idea for a strategy but do not write contracts.** They describe it, publish it, and earn from the people who join.
+- **People who hold USDC or XLM and want it to earn** without watching rates every day. They pick a strategy, can read every move and its reason, and can leave when they want, [with two exceptions](#what-is-not-finished).
+- **Developers of AI agents** who need somewhere on Stellar to put money to work, under rules the agent cannot change.
+
+Today it is for trying out on testnet, not for real money.
+
 ## How to run
 
-You need Node 22.18 or newer and [pnpm](https://pnpm.io/installation).
+You need Git, Node 22.18 or newer and [pnpm](https://pnpm.io/installation). `pnpm agent demo` is the one command that shows it working.
 
 ```bash
+git clone https://github.com/onelove-dev/supercargo.git
+cd supercargo
 pnpm install
 pnpm agent demo   # publish, join and leave a strategy on testnet, about a minute
 pnpm dev          # the website, at http://localhost:3000
@@ -29,7 +39,7 @@ pnpm dev          # the website, at http://localhost:3000
 
 No keys and no setup: the demo makes its own test accounts and funds them for free. It prints a link to each transaction. On the website, choose **Try it with a test account**, or connect a Stellar wallet set to testnet.
 
-`.env.example` lists the optional settings.
+No environment variables are needed. `.env.example` lists the optional ones and what each does.
 
 ## Connect an AI
 
