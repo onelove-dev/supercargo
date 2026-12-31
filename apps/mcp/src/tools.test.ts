@@ -79,6 +79,15 @@ test("an account without the money hears what it lacks, and how to get it", asyn
   assert.match((await join(newcomer, "XLM", 5)).value.unsignedTransactionXdr, /^AAAA/);
 });
 
+test("publishing hands the strategy to the hosted agent unless told otherwise", async () => {
+  const creator = Keypair.random().publicKey();
+  await fundTestAccount(creator);
+  const draft = { asset: "XLM", style: "lend", amount: 5, name: "Test", creator };
+  assert.match((await call("publish_strategy", draft)).value.willDo, /run by Supercargo's hosted/);
+  const own = await call("publish_strategy", { ...draft, operator: creator });
+  assert.match(own.value.willDo, new RegExp(`run by ${creator}`));
+});
+
 test("a contract that Supercargo did not deploy is refused", async () => {
   const strategy = "CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI";
   const { value, isError } = await call("get_strategy", { strategy });

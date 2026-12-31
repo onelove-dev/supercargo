@@ -92,6 +92,8 @@ function summary(s: Strategy, siteUrl: string) {
     asset: symbolOf(s),
     expectedYearlyReturnAfterFees: percent(s.apr),
     returnSinceLaunch: percent(s.sharePrice - 1),
+    // Testnet prices drift much further apart than real ones, so say how much is from that.
+    ofWhichPriceGapTrades: s.trades > 0 ? { trades: s.trades, profit: s.tradeProfit } : null,
     value: s.value,
     valueUsd: s.valueUsd,
     members: s.members,
@@ -411,7 +413,9 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       name: z.string().min(1).max(48),
       feePercent: z.number().min(0).max(30).default(10).describe("Your share of members' profit"),
       creator: Account.optional(),
-      operator: Account.optional().describe("Account that may rebalance. Default: the creator."),
+      operator: Account.optional().describe(
+        "Account that runs the strategy. Default: Supercargo's hosted agent, which looks after it for free. Give your own account only if you run an agent with its key, because otherwise nobody will.",
+      ),
     }),
     false,
     async (input) => {
@@ -429,10 +433,11 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
       const url = `${siteUrl}/app/new`;
       const payment = { who, own, asset: asset.address, amount: toUnits(input.amount) };
       await checkFunds(payment, url);
-      const operator = input.operator ?? who;
+      const operator = input.operator ?? AGENT;
       const { decision } = await draft(input);
       const tx = await buildPublish(who, operator, terms, decision, input.amount, own);
-      const does = `Publish "${input.name}" with a first deposit of ${input.amount} ${asset.symbol}`;
+      const runner = operator === AGENT ? "Supercargo's hosted agent" : operator;
+      const does = `Publish "${input.name}" with a first deposit of ${input.amount} ${asset.symbol}, run by ${runner}`;
       return outcome(tx, payment, does, url);
     },
   );
